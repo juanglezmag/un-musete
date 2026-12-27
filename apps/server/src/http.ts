@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { GameError } from "./engine/errors.js";
+import { iceServersResponse } from "./iceServers.js";
 import {
   actOverHttp,
   joinOverHttp,
@@ -52,6 +53,11 @@ async function handleHttpAsync(
 
   if (req.method === "GET" && url.pathname === "/health") {
     sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/rtc/ice-servers") {
+    sendJson(res, 200, iceServersResponse());
     return;
   }
 

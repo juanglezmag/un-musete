@@ -126,12 +126,26 @@ async function loadRoom(roomCode: string): Promise<Room | null> {
   return room;
 }
 
-async function takeSignals(query: SqlQuery, roomCode: string, playerId: string): Promise<SignalNote[]> {
-  const rows = await query<{ from_player_id: string; payload: unknown }>(
-    "delete from mus_signals where room_code = $1 and to_player_id = $2 returning from_player_id, payload",
-    [roomCode, playerId],
+let signalTail = Promise.resolve();
+
+function withSignalLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = signalTail.then(fn, fn);
+  signalTail = run.then(
+    () => undefined,
+    () => undefined,
   );
-  return rows.map((row) => ({ fromPlayerId: row.from_player_id, payload: row.payload }));
+  return run;
+}
+
+async function takeSignals(query: SqlQuery, roomCode: string, playerId: string): Promise<SignalNote[]> {
+  return withSignalLock(async () => {
+    const rows = await query<{ id: number | string; from_player_id: string; payload: unknown }>(
+      "delete from mus_signals where room_code = $1 and to_player_id = $2 returning id, from_player_id, payload",
+      [roomCode, playerId],
+    );
+    rows.sort((left, right) => Number(left.id) - Number(right.id));
+    return rows.map((row) => ({ fromPlayerId: row.from_player_id, payload: row.payload }));
+  });
 }
 
 async function touchLastSeen(roomCode: string, sessionToken: string, now: number): Promise<void> {

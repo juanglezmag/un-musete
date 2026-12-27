@@ -59,7 +59,8 @@ async function localDb(): Promise<PGlite> {
 }
 
 async function startLocal(): Promise<PGlite> {
-  const dataDir = process.env.NODE_ENV === "production" ? undefined : path.join(repoRoot, ".pglite");
+  const dataDir =
+    process.env.NODE_ENV === "production" || process.env.VITEST ? undefined : path.join(repoRoot, ".pglite");
   const db = new PGlite(dataDir);
   try {
     await db.exec("create table if not exists schema_migrations (name text primary key)");

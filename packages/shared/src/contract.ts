@@ -113,6 +113,12 @@ export type RoundSummary = {
   punto: LanceScore | null;
   revealedHands: (Card[] | null)[];
   ordagoWinner?: Team;
+  /** Piedras at the start of this hand, before dejes and end-of-hand scoring. */
+  scoreBefore: [number, number];
+  /** Piedras after this hand, including a reset to 0 when a juego is won. */
+  scoreAfter: [number, number];
+  /** Team that won a 40-piedra juego on this hand; otherwise null. */
+  juegoWinner: Team | null;
 };
 
 export type Scores = {
@@ -142,6 +148,14 @@ export type ClientRoomState = {
   roundNumber: number;
   /** Epoch ms when a disconnected player's turn is auto-played; otherwise null. */
   turnTimeoutAt: number | null;
+  /** Seats that confirmed `next_round` during scoring; empty in other phases. */
+  readyForNext: Seat[];
+};
+
+/** GET /api/rtc/ice-servers */
+export type RtcIceServersResponse = {
+  iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }>;
+  hasTurn: boolean;
 };
 
 /** POST /api/rooms */

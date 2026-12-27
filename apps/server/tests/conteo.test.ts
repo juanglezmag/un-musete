@@ -121,14 +121,15 @@ describe("official counting", () => {
     applyBet(state, 0, { type: "envido", amount: 2 });
     applyBet(state, 1, { type: "envido", amount: 4 });
     expect(state.betAmount).toBe(6);
+    expect(state.turnSeat).toBe(0);
     expect(currentBetState(state)).toMatchObject({
       currentStake: 6,
       dejePoints: 2,
       minAmount: 2,
       maxAmount: 33,
     });
-    applyBet(state, 2, { type: "no_quiero" });
     applyBet(state, 0, { type: "no_quiero" });
+    applyBet(state, 2, { type: "no_quiero" });
     expect(state.piedras).toEqual([0, 2]);
     expect(state.lanceRecords.grande?.dejePaid).toBe(2);
     pasoUntilScoring(state);
@@ -148,16 +149,21 @@ describe("official counting", () => {
     expect(state.roundSummary?.grande.deje).toBe(true);
     expect(state.roundSummary?.grande.reason).toBe("Deje (+1)");
     expect(state.roundSummary?.chica.reason).toBe("Parado al llegar a 40");
+    expect(state.roundSummary?.scoreBefore).toEqual([39, 0]);
+    expect(state.roundSummary?.scoreAfter).toEqual([0, 0]);
+    expect(state.roundSummary?.juegoWinner).toBe(0);
   });
 
   it("ends the juego when a refused raise pays the previous stake up to 40", () => {
     const state = openGrande(grandeHands, [36, 0]);
     applyBet(state, 0, { type: "envido", amount: 2 });
     applyBet(state, 1, { type: "envido", amount: 2 });
-    applyBet(state, 2, { type: "envido", amount: 2 });
+    expect(state.turnSeat).toBe(0);
+    applyBet(state, 0, { type: "envido", amount: 2 });
+    expect(state.turnSeat).toBe(1);
     expect(currentBetState(state)?.dejePoints).toBe(4);
-    applyBet(state, 3, { type: "no_quiero" });
     applyBet(state, 1, { type: "no_quiero" });
+    applyBet(state, 3, { type: "no_quiero" });
     expect(state.piedras).toEqual([0, 0]);
     expect(state.juegos).toEqual([1, 0]);
     expect(state.phase).toBe("scoring");
@@ -298,7 +304,7 @@ describe("selectable envido", () => {
     applyBet(state, 1, { type: "envido", amount: 4 });
     expect(state.betAmount).toBe(6);
     expect(currentBetState(state)?.dejePoints).toBe(2);
-    applyBet(state, 2, { type: "quiero" });
+    applyBet(state, 0, { type: "quiero" });
     expect(state.lanceRecords.grande?.acceptedAmount).toBe(6);
   });
 
@@ -315,6 +321,6 @@ describe("selectable envido", () => {
     applyBet(state, 1, { type: "envido", amount: 3 });
     expect(state.betAmount).toBe(39);
     expect(currentBetState(state)?.maxAmount).toBe(0);
-    expect(state.turnSeat).toBe(2);
+    expect(state.turnSeat).toBe(0);
   });
 });
