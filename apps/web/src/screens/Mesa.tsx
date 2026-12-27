@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { BetActionType, ClientRoomState, Seat, SeatPlayer } from "@mus/shared";
+import { BetPicker } from "../components/BetPicker.js";
 import { CameraTile } from "../components/CameraTile.js";
 import { Garbanzos } from "../components/Garbanzos.js";
 import { SpanishCard } from "../components/SpanishCard.js";
-import { lanceLabel, relativeSeats } from "../lib/format.js";
+import { clampAmount, lanceLabel, relativeSeats } from "../lib/format.js";
 import { Conteo } from "./Conteo.js";
 
 type MesaProps = {
@@ -36,15 +37,22 @@ export function Mesa({
   onNewMatch,
 }: MesaProps) {
   const [selected, setSelected] = useState<number[]>([]);
-  const [customOpen, setCustomOpen] = useState(false);
-  const [customAmount, setCustomAmount] = useState("2");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerAmount, setPickerAmount] = useState(2);
   const seats = relativeSeats(state.mySeat);
   const myTurn = state.turnSeat !== null && state.turnSeat === state.mySeat;
   const discarding = state.legalActions.includes("discard");
   const scoring = state.phase === "scoring" || state.phase === "finished" || Boolean(state.roundSummary);
   const turnName = state.turnSeat !== null ? state.seats[state.turnSeat]?.name ?? "…" : null;
   const lanceName = lanceLabel(state.lance ?? state.phase);
-  const betAmount = state.betState?.amount ?? 0;
+  const bet = state.betState;
+  const currentStake = bet?.currentStake ?? 0;
+  const dejePoints = bet?.dejePoints ?? 0;
+  const minAmount = bet?.minAmount ?? 2;
+  const maxAmount = bet?.maxAmount ?? 39;
+  const raising = currentStake > 0;
+  const canEnvido = state.legalActions.includes("envido") && maxAmount >= minAmount;
+  const facingBet = state.legalActions.includes("quiero") || state.legalActions.includes("no_quiero");
   const myTeam = state.mySeat === null ? 0 : ((state.mySeat % 2) as 0 | 1);
 
   const partner = playerAt(state, seats.partner);
@@ -56,6 +64,14 @@ export function Mesa({
     const last = state.lance === "punto" || state.phase === "punto" ? "punto" : "juego";
     return ["grande", "chica", "pares", last] as const;
   }, [state.lance, state.phase]);
+
+  useEffect(() => {
+    if (!canEnvido) setPickerOpen(false);
+  }, [canEnvido]);
+
+  useEffect(() => {
+    setPickerAmount((current) => clampAmount(current, minAmount, maxAmount));
+  }, [minAmount, maxAmount]);
 
   const toggleCard = (index: number) => {
     if (!discarding) return;
@@ -70,15 +86,22 @@ export function Mesa({
     setSelected([]);
   };
 
-  const submitCustom = () => {
-    const amount = Number(customAmount);
-    if (!Number.isInteger(amount) || amount < 2) return;
-    onBet("envido", amount);
-    setCustomOpen(false);
+  const openPicker = () => {
+    setPickerAmount(clampAmount(minAmount, minAmount, maxAmount));
+    setPickerOpen(true);
   };
 
+  const confirmPicker = () => {
+    const amount = clampAmount(pickerAmount, minAmount, maxAmount);
+    if (!canEnvido || amount < minAmount || amount > maxAmount) return;
+    onBet("envido", amount);
+    setPickerOpen(false);
+  };
+
+  const defaultAmount = clampAmount(2, minAmount, maxAmount);
+
   return (
-    <main className="screen mesa-screen">
+    <main className={`screen mesa-screen${pickerOpen && canEnvido ? " is-picking" : ""}`}>
       <section className="camera-zone">
         <CameraTile
           player={left}
@@ -143,8 +166,8 @@ export function Mesa({
           <div>
             <strong>
               {lanceName}
-              {betAmount > 0 ? ` · Envido ${betAmount}` : ""}
-              {state.betState?.isOrdago ? " · Órdago" : ""}
+              {currentStake > 0 ? ` · Envido ${currentStake}` : ""}
+              {bet?.isOrdago ? " · Órdago" : ""}
             </strong>
             <p>
               {myTurn
@@ -154,6 +177,7 @@ export function Mesa({
                   : state.phase === "discard"
                     ? "Descartes de la mano"
                     : "Esperando la mesa"}
+              {facingBet && dejePoints > 0 ? ` · No quiero cede ${dejePoints}` : ""}
             </p>
           </div>
           {myTurn ? <span className="badge badge-turn">Tu turno</span> : null}
@@ -172,6 +196,19 @@ export function Mesa({
             />
           ))}
         </div>
+
+        {pickerOpen && canEnvido ? (
+          <BetPicker
+            raising={raising}
+            currentStake={currentStake}
+            minAmount={minAmount}
+            maxAmount={maxAmount}
+            amount={pickerAmount}
+            onAmount={setPickerAmount}
+            onConfirm={confirmPicker}
+            onClose={() => setPickerOpen(false)}
+          />
+        ) : null}
 
         <div className="action-bar">
           {state.legalActions.includes("mus") ? (
@@ -209,13 +246,23 @@ export function Mesa({
               Paso
             </button>
           ) : null}
-          {state.legalActions.includes("envido") ? (
+          {canEnvido && !raising ? (
             <>
-              <button className="btn btn-gold" type="button" onClick={() => onBet("envido", 2)}>
-                {state.betState?.pendingResponse ? "Envido +2" : "Envido 2"}
+              <button className="btn btn-gold" type="button" onClick={() => onBet("envido", defaultAmount)}>
+                Envido {defaultAmount}
               </button>
-              <button className="btn btn-ghost" type="button" onClick={() => setCustomOpen((open) => !open)}>
-                Otra
+              <button className="btn btn-ghost" type="button" onClick={openPicker}>
+                Elegir
+              </button>
+            </>
+          ) : null}
+          {canEnvido && raising ? (
+            <>
+              <button className="btn btn-gold" type="button" onClick={() => onBet("envido", defaultAmount)}>
+                +{defaultAmount}
+              </button>
+              <button className="btn btn-ghost" type="button" onClick={openPicker}>
+                Subir
               </button>
             </>
           ) : null}
@@ -228,26 +275,6 @@ export function Mesa({
             <p className="wait-banner compact">Esperando a la mesa…</p>
           ) : null}
         </div>
-
-        {customOpen && state.legalActions.includes("envido") ? (
-          <form
-            className="custom-envido"
-            onSubmit={(event) => {
-              event.preventDefault();
-              submitCustom();
-            }}
-          >
-            <input
-              className="text-input mono"
-              inputMode="numeric"
-              value={customAmount}
-              onChange={(event) => setCustomAmount(event.target.value)}
-            />
-            <button className="btn btn-gold btn-small" type="submit">
-              Envidar
-            </button>
-          </form>
-        ) : null}
       </section>
 
       {scoring ? <Conteo state={state} onNext={onNext} onNewMatch={onNewMatch} /> : null}

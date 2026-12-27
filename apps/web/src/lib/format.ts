@@ -1,4 +1,4 @@
-import type { Card, GamePhase, Lance, Seat, Team } from "@mus/shared";
+import type { Card, GamePhase, HandBreakdown, Lance, LanceScore, Seat, Team } from "@mus/shared";
 import { TEAM_NAMES, teamOfSeat } from "@mus/shared";
 
 const SUIT_LETTER: Record<Card["suit"], string> = {
@@ -7,6 +7,9 @@ const SUIT_LETTER: Record<Card["suit"], string> = {
   espadas: "E",
   bastos: "B",
 };
+
+export const OPENING_PRESETS = [2, 4, 5, 10] as const;
+export const RAISE_PRESETS = [2, 4, 5, 10] as const;
 
 export function teamName(team: Team): string {
   return TEAM_NAMES[team];
@@ -81,4 +84,22 @@ export function relativeSeats(mySeat: Seat | null): {
     left: ((me + 3) % 4) as Seat,
     right: ((me + 1) % 4) as Seat,
   };
+}
+
+export function clampAmount(value: number, minAmount: number, maxAmount: number): number {
+  if (maxAmount < minAmount) return minAmount;
+  return Math.min(maxAmount, Math.max(minAmount, value));
+}
+
+export function legalPresets(presets: readonly number[], minAmount: number, maxAmount: number): number[] {
+  return presets.filter((amount) => amount >= minAmount && amount <= maxAmount);
+}
+
+export function formatHandBreakdown(row: HandBreakdown, playerName?: string): string {
+  const jugada = `${row.label} +${row.points}`;
+  return playerName ? `${playerName} · ${jugada}` : jugada;
+}
+
+export function formatLanceReason(score: LanceScore): string {
+  return score.reason || score.detail || "Sin resultado";
 }
