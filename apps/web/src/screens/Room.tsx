@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { SeatPlayer } from "@mus/shared";
-import { createRoom, getRoom } from "../api.js";
+import { createRoom, getIceServers, getRoom } from "../api.js";
 import { Filigree } from "../components/Filigree.js";
 import { Toast } from "../components/Toast.js";
 import { useLocalMedia } from "../hooks/useLocalMedia.js";
@@ -22,6 +22,10 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
   const [gate, setGate] = useState<Gate>("loading");
   const [name, setName] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(loadName);
+  const [iceServers, setIceServers] = useState<RTCIceServer[]>([
+    { urls: "stun:stun.l.google.com:19302" },
+  ]);
+  const [iceReady, setIceReady] = useState(false);
   const media = useLocalMedia();
   const session = useRoomSession(roomCode, gate === "ready" ? name : null);
 
@@ -66,6 +70,25 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
 
   useEffect(() => {
     if (!session.joined) return;
+    let cancelled = false;
+    void getIceServers()
+      .then((body) => {
+        if (cancelled) return;
+        if (body.iceServers.length > 0) setIceServers(body.iceServers);
+        setIceReady(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setIceServers([{ urls: "stun:stun.l.google.com:19302" }]);
+        setIceReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session.joined, roomCode]);
+
+  useEffect(() => {
+    if (!session.joined) return;
     session.sendMedia(media.videoEnabled, media.audioEnabled);
   }, [session.joined, media.videoEnabled, media.audioEnabled, session.sendMedia]);
 
@@ -83,10 +106,12 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
     return session.state.seats.filter((player): player is SeatPlayer => player !== null);
   }, [session.state]);
 
-  const remoteStreams = usePeerMesh({
+  const peerMesh = usePeerMesh({
     myPlayerId: session.state?.myPlayerId ?? null,
     peers,
     localStream: media.stream,
+    iceServers,
+    iceReady,
     sendSignal: session.sendSignal,
     subscribeSignal: session.subscribeSignal,
   });
@@ -200,7 +225,8 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
         <Mesa
           state={session.state}
           localStream={media.stream}
-          remoteStreams={remoteStreams}
+          remoteStreams={peerMesh.streams}
+          peerStates={peerMesh.states}
           videoEnabled={media.videoEnabled}
           audioEnabled={media.audioEnabled}
           onToggleVideo={media.toggleVideo}

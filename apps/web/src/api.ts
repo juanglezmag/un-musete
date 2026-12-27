@@ -1,4 +1,4 @@
-import type { CreateRoomResponse, HealthResponse, RoomInfoResponse } from "@mus/shared";
+import type { CreateRoomResponse, HealthResponse, RoomInfoResponse, RtcIceServersResponse } from "@mus/shared";
 
 export async function createRoom(): Promise<CreateRoomResponse> {
   const response = await fetch("/api/rooms", { method: "POST" });
@@ -22,4 +22,12 @@ export async function getHealth(): Promise<HealthResponse> {
     throw new Error("No se pudo comprobar el servidor.");
   }
   return (await response.json()) as HealthResponse;
+}
+
+export async function getIceServers(): Promise<RtcIceServersResponse> {
+  const response = await fetch("/api/rtc/ice-servers");
+  if (!response.ok) {
+    throw new Error("No se pudieron cargar los servidores ICE");
+  }
+  return (await response.json()) as RtcIceServersResponse;
 }

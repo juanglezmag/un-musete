@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { BetActionType, ClientRoomState, Seat, SeatPlayer } from "@mus/shared";
 import { BetPicker } from "../components/BetPicker.js";
 import { CameraTile } from "../components/CameraTile.js";
 import { Garbanzos } from "../components/Garbanzos.js";
 import { SpanishCard } from "../components/SpanishCard.js";
+import type { PeerLinkState } from "../hooks/usePeerMesh.js";
 import { clampAmount, lanceLabel, relativeSeats } from "../lib/format.js";
 import { Conteo } from "./Conteo.js";
 
@@ -11,6 +12,7 @@ type MesaProps = {
   state: ClientRoomState;
   localStream: MediaStream | null;
   remoteStreams: Record<string, MediaStream>;
+  peerStates: Record<string, PeerLinkState>;
   videoEnabled: boolean;
   audioEnabled: boolean;
   onToggleVideo: () => void;
@@ -27,6 +29,7 @@ export function Mesa({
   state,
   localStream,
   remoteStreams,
+  peerStates,
   videoEnabled,
   audioEnabled,
   onToggleVideo,
@@ -41,6 +44,8 @@ export function Mesa({
   const [selected, setSelected] = useState<number[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerAmount, setPickerAmount] = useState(2);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const markAudioBlocked = useCallback(() => setAudioBlocked(true), []);
   const seats = relativeSeats(state.mySeat);
   const myTurn = state.turnSeat !== null && state.turnSeat === state.mySeat;
   const discarding = state.legalActions.includes("discard");
@@ -101,6 +106,15 @@ export function Mesa({
     setPickerOpen(false);
   };
 
+  const unlockAudio = () => {
+    const nodes = document.querySelectorAll<HTMLMediaElement>("[data-remote-media]");
+    void Promise.all(
+      [...nodes].map((node) =>
+        node.play().catch(() => undefined),
+      ),
+    ).then(() => setAudioBlocked(false));
+  };
+
   const defaultAmount = clampAmount(2, minAmount, maxAmount);
 
   return (
@@ -111,6 +125,8 @@ export function Mesa({
           stream={left ? remoteStreams[left.playerId] : null}
           mano={state.manoSeat === seats.left}
           timeoutSeconds={timeoutFor(left, timeoutSeconds)}
+          linkState={left ? peerStates[left.playerId] ?? "connecting" : null}
+          onAutoplayBlocked={markAudioBlocked}
         />
         <CameraTile
           player={partner}
@@ -118,12 +134,16 @@ export function Mesa({
           mano={state.manoSeat === seats.partner}
           partner
           timeoutSeconds={timeoutFor(partner, timeoutSeconds)}
+          linkState={partner ? peerStates[partner.playerId] ?? "connecting" : null}
+          onAutoplayBlocked={markAudioBlocked}
         />
         <CameraTile
           player={right}
           stream={right ? remoteStreams[right.playerId] : null}
           mano={state.manoSeat === seats.right}
           timeoutSeconds={timeoutFor(right, timeoutSeconds)}
+          linkState={right ? peerStates[right.playerId] ?? "connecting" : null}
+          onAutoplayBlocked={markAudioBlocked}
         />
         <div className="self-pip">
           <CameraTile
@@ -145,6 +165,12 @@ export function Mesa({
           </div>
         </div>
       </section>
+
+      {audioBlocked ? (
+        <button className="btn btn-gold audio-unlock" type="button" onClick={unlockAudio}>
+          Activar audio
+        </button>
+      ) : null}
 
       <section className="tapete">
         <div className="scoreboard">
