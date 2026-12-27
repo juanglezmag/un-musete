@@ -129,6 +129,31 @@ export function bestSeat(
   return best;
 }
 
+export type LanceWinner = {
+  seat: Seat;
+  wonByMano: boolean;
+};
+
+/**
+ * Winning seat for a lance, plus whether an exact hand tie was broken
+ * by proximity to mano.
+ */
+export function lanceWinner(
+  hands: [Card[], Card[], Card[], Card[]],
+  compare: (a: Card[], b: Card[]) => number,
+  manoSeat: Seat,
+  eligible: (hand: Card[]) => boolean = () => true,
+): LanceWinner | null {
+  const seat = bestSeat(hands, compare, manoSeat, eligible);
+  if (seat === null) return null;
+  let tied = 0;
+  for (const other of [0, 1, 2, 3] as Seat[]) {
+    if (!eligible(hands[other])) continue;
+    if (compare(hands[other], hands[seat]) === 0) tied += 1;
+  }
+  return { seat, wonByMano: tied > 1 };
+}
+
 export function teamsWithPares(hands: [Card[], Card[], Card[], Card[]]): Set<Team> {
   const teams = new Set<Team>();
   for (const seat of [0, 1, 2, 3] as Seat[]) {

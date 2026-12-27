@@ -163,7 +163,10 @@ describe("round scoring", () => {
     pasoUntilScoring(state);
     expect(state.juegos[0]).toBe(1);
     expect(state.piedras).toEqual([0, 0]);
-    expect(state.roundSummary?.chica.detail).toMatch(/Stopped at 40|won/);
+    expect(state.roundSummary?.grande.points).toBe(1);
+    expect(state.roundSummary?.chica.points).toBe(0);
+    expect(state.roundSummary?.chica.reason).toBe("Parado al llegar a 40");
+    expect(state.roundSummary?.pares.points).toBe(0);
   });
 
   it("wins the vaca at 3 juegos", () => {

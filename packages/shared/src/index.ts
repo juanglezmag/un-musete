@@ -11,6 +11,7 @@ export type {
   SeatPlayer,
   LanceBetInfo,
   BetState,
+  HandBreakdown,
   LanceScore,
   RoundSummary,
   Scores,

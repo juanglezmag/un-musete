@@ -10,8 +10,11 @@
  *   because the payload field `type` would collide with the event name.
  *
  * Betting amounts:
- *   - Opening `envido`: `amount` is the stake (default 2, minimum 2).
+ *   - Opening `envido`: `amount` is the stake (default 2, minimum 2, maximum 39).
  *   - Raise `envido`: `amount` is how many piedras to ADD (default 2, minimum 2).
+ *     The resulting stake must stay at or below 39; a stake of 40 is an `ordago`.
+ *   - `BetState.maxAmount` is the highest legal `amount` for the next `envido`.
+ *     On a raise it is `39 - currentStake`. If that is below `minAmount`, only `ordago` can raise.
  *
  * Seats 0 & 2 = Team 0 "Oros". Seats 1 & 3 = Team 1 "Copas".
  * Turn order and mano rotation: next seat = (seat + 1) % 4.
@@ -69,12 +72,37 @@ export type BetState = {
   pendingResponse: boolean;
   isOrdago: boolean;
   acceptedBets: Record<Lance, LanceBetInfo | null>;
+  /** 0 if no bet is on the table, otherwise the total stake for the active lance. */
+  currentStake: number;
+  /** Piedras paid immediately if the responding team says `no_quiero`. */
+  dejePoints: number;
+  /** Minimum legal `envido` amount. */
+  minAmount: number;
+  /** Maximum legal `envido` amount (opening stake, or raise increment). */
+  maxAmount: number;
+};
+
+export type HandBreakdown = {
+  seat: Seat;
+  label: string;
+  points: number;
 };
 
 export type LanceScore = {
   winnerTeam: Team | null;
   points: number;
   detail: string;
+  /** Points from an accepted envido, or 0. */
+  betPoints: number;
+  /** Bonus points from hands, jugadas, or paso, or 0. */
+  handPoints: number;
+  handBreakdown: HandBreakdown[];
+  /** True if the lance was resolved immediately by `no_quiero`. */
+  deje: boolean;
+  /** True if an exact tie was broken by proximity to `manoSeat`. */
+  wonByMano: boolean;
+  /** Concise Spanish breakdown of the lance. */
+  reason: string;
 };
 
 export type RoundSummary = {

@@ -11,6 +11,7 @@ export {
   JUEGO_ORDER,
   analyzePares,
   bestSeat,
+  lanceWinner,
   compareChica,
   compareGrande,
   compareJuego,

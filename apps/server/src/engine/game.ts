@@ -3,6 +3,7 @@ import type {
   BetState,
   Card,
   GamePhase,
+  HandBreakdown,
   Lance,
   LanceBetInfo,
   LanceScore,
@@ -13,22 +14,24 @@ import type {
 } from "@mus/shared";
 import { HAND_SIZE, TARGET_JUEGOS, TARGET_PIEDRAS } from "@mus/shared";
 import { randomInt } from "node:crypto";
-import { hasJuego, shuffledDeck, shuffle } from "./cards.js";
+import { handSum, hasJuego, shuffledDeck, shuffle } from "./cards.js";
 import { GameError } from "./errors.js";
 import {
   analyzePares,
-  bestSeat,
   compareChica,
   compareGrande,
   compareJuego,
   comparePares,
   comparePunto,
-  teamJuegoPoints,
+  juegoPoints,
+  lanceWinner,
   teamOf,
-  teamParesPoints,
   teamsWithJuego,
   teamsWithPares,
 } from "./ranking.js";
+
+const MIN_ENVIDO = 2;
+const MAX_ENVIDO_STAKE = 39;
 
 export type LanceRecord = {
   lance: Lance;
@@ -205,25 +208,32 @@ export function legalActions(state: GameState, seat: Seat | null): string[] {
   if (state.pendingResponse) {
     const actions = ["quiero", "no_quiero"];
     if (canOpenBet(state, seat)) {
-      actions.push("envido", "ordago");
+      if (!state.isOrdago && envidoMaxAmount(state) >= MIN_ENVIDO) actions.push("envido");
+      if (!state.isOrdago) actions.push("ordago");
     }
     return actions;
   }
   const actions = ["paso"];
   if (canOpenBet(state, seat)) {
-    actions.push("envido", "ordago");
+    if (envidoMaxAmount(state) >= MIN_ENVIDO) actions.push("envido");
+    actions.push("ordago");
   }
   return actions;
 }
 
 export function currentBetState(state: GameState): BetState | null {
   if (!isBettingPhase(state.phase) || state.lance === null) return null;
+  const currentStake = state.betAmount;
   return {
     amount: state.betAmount,
     proposingTeam: state.proposingTeam,
     pendingResponse: state.pendingResponse,
     isOrdago: state.isOrdago,
     acceptedBets: { ...state.acceptedBets },
+    currentStake,
+    dejePoints: dejePointsFor(state),
+    minAmount: MIN_ENVIDO,
+    maxAmount: envidoMaxAmount(state),
   };
 }
 
@@ -392,10 +402,16 @@ function applyEnvido(state: GameState, seat: Seat, amount?: number): void {
   if (!canOpenBet(state, seat)) {
     throw new GameError("CANNOT_BET", "You cannot envidar this lance.");
   }
+  if (state.isOrdago) {
+    throw new GameError("INVALID_ACTION", "An órdago must be answered with quiero or no quiero.");
+  }
   if (!state.pendingResponse) {
-    const stake = amount ?? 2;
-    if (!Number.isInteger(stake) || stake < 2) {
-      throw new GameError("INVALID_AMOUNT", "An opening envido must be at least 2.");
+    const stake = amount ?? MIN_ENVIDO;
+    if (!Number.isInteger(stake) || stake < MIN_ENVIDO) {
+      throw new GameError("INVALID_AMOUNT", "An opening envido must be an integer of at least 2.");
+    }
+    if (stake > MAX_ENVIDO_STAKE) {
+      throw new GameError("INVALID_AMOUNT", "An opening envido cannot exceed 39. Use órdago to play for the juego.");
     }
     state.previousAmount = 0;
     state.betAmount = stake;
@@ -408,9 +424,12 @@ function applyEnvido(state: GameState, seat: Seat, amount?: number): void {
     return;
   }
 
-  const raise = amount ?? 2;
-  if (!Number.isInteger(raise) || raise < 2) {
-    throw new GameError("INVALID_AMOUNT", "A raise must add at least 2.");
+  const raise = amount ?? MIN_ENVIDO;
+  if (!Number.isInteger(raise) || raise < MIN_ENVIDO) {
+    throw new GameError("INVALID_AMOUNT", "A raise must add an integer of at least 2.");
+  }
+  if (state.betAmount + raise > MAX_ENVIDO_STAKE) {
+    throw new GameError("INVALID_AMOUNT", "That raise reaches 40 or more. Use órdago.");
   }
   state.previousAmount = state.betAmount;
   state.betAmount = state.betAmount + raise;
@@ -591,20 +610,20 @@ function enterScoring(state: GameState): void {
 
 function scoreRound(state: GameState): RoundSummary {
   const grande = scoreLance(state, "grande");
-  if (applyLanceScore(state, grande)) {
+  if (applyLanceScore(state, "grande", grande)) {
     return partialSummary(state, { grande });
   }
   const chica = scoreLance(state, "chica");
-  if (applyLanceScore(state, chica)) {
+  if (applyLanceScore(state, "chica", chica)) {
     return partialSummary(state, { grande, chica });
   }
   const pares = scoreLance(state, "pares");
-  if (applyLanceScore(state, pares)) {
+  if (applyLanceScore(state, "pares", pares)) {
     return partialSummary(state, { grande, chica, pares });
   }
   const lastLance: Lance = state.lanceRecords.juego ? "juego" : "punto";
   const last = scoreLance(state, lastLance);
-  applyLanceScore(state, last);
+  applyLanceScore(state, lastLance, last);
   return {
     grande,
     chica,
@@ -618,53 +637,106 @@ function scoreRound(state: GameState): RoundSummary {
 function scoreLance(state: GameState, lance: Lance): LanceScore {
   const record = state.lanceRecords[lance];
   if (!record) {
-    return { winnerTeam: null, points: 0, detail: "Lance not played." };
+    return emptyLanceScore("No jugado");
   }
   if (record.rejected && record.foldWinner !== null) {
-    const extra = foldBonus(state, lance, record.foldWinner);
+    const reason = `Deje (+${record.dejePaid})`;
     return {
       winnerTeam: record.foldWinner,
-      points: extra,
-      detail: extra > 0
-        ? `No quiero: deje ${record.dejePaid} already paid; ${lance} jugadas ${extra}.`
-        : `No quiero: deje ${record.dejePaid} already paid.`,
+      points: record.dejePaid,
+      detail: reason,
+      betPoints: 0,
+      handPoints: 0,
+      handBreakdown: [],
+      deje: true,
+      wonByMano: false,
+      reason,
     };
   }
-
-  const winnerSeat = winnerSeatForLance(state, lance);
-  if (winnerSeat === null) {
-    return { winnerTeam: null, points: 0, detail: `Nobody scored ${lance}.` };
+  if (record.isOrdago) {
+    return ordagoLanceScore(state, lance);
   }
-  const winnerTeam = teamOf(winnerSeat);
-  const points = pasoOrAcceptedPoints(state, lance, winnerTeam, record);
+
+  const outcome = winnerForLance(state, lance);
+  if (outcome === null) {
+    return emptyLanceScore(`Nadie anotó ${lance}.`);
+  }
+  const winnerTeam = teamOf(outcome.seat);
+  const betPoints = record.acceptedAmount;
+  const handBreakdown = handBreakdownFor(state, lance, winnerTeam, outcome.seat);
+  const handPoints = handPointsFor(lance, handBreakdown, record);
+  const points = betPoints + handPoints;
+  const reason = withMano(lanceReason(lance, record, handBreakdown, handPoints), outcome.wonByMano);
   return {
     winnerTeam,
     points,
-    detail: describeLance(lance, winnerSeat, record, points),
+    detail: reason,
+    betPoints,
+    handPoints,
+    handBreakdown,
+    deje: false,
+    wonByMano: outcome.wonByMano,
+    reason,
   };
 }
 
-function foldBonus(state: GameState, lance: Lance, team: Team): number {
-  if (lance === "pares") return teamParesPoints(state.hands, team);
-  if (lance === "juego") return teamJuegoPoints(state.hands, team);
+function handPointsFor(lance: Lance, breakdown: HandBreakdown[], record: LanceRecord): number {
+  if (lance === "grande" || lance === "chica") {
+    return record.acceptedAmount > 0 ? 0 : 1;
+  }
   if (lance === "punto") return 1;
-  return 0;
+  return breakdown.reduce((sum, row) => sum + row.points, 0);
 }
 
-function pasoOrAcceptedPoints(state: GameState, lance: Lance, team: Team, record: LanceRecord): number {
-  if (lance === "grande" || lance === "chica") {
-    return record.acceptedAmount > 0 ? record.acceptedAmount : 1;
-  }
+function handBreakdownFor(state: GameState, lance: Lance, team: Team, winnerSeat: Seat): HandBreakdown[] {
   if (lance === "pares") {
-    return teamParesPoints(state.hands, team) + record.acceptedAmount;
+    const rows: HandBreakdown[] = [];
+    for (const seat of [0, 1, 2, 3] as Seat[]) {
+      if (teamOf(seat) !== team) continue;
+      const info = analyzePares(state.hands[seat]);
+      if (info.kind === "none") continue;
+      rows.push({ seat, label: paresLabel(info.kind), points: info.points });
+    }
+    return rows;
   }
   if (lance === "juego") {
-    return teamJuegoPoints(state.hands, team) + record.acceptedAmount;
+    const rows: HandBreakdown[] = [];
+    for (const seat of [0, 1, 2, 3] as Seat[]) {
+      if (teamOf(seat) !== team) continue;
+      const sum = handSum(state.hands[seat]);
+      const points = juegoPoints(state.hands[seat]);
+      if (points <= 0) continue;
+      rows.push({ seat, label: String(sum), points });
+    }
+    return rows;
   }
-  return 1 + record.acceptedAmount;
+  if (lance === "punto") {
+    return [{ seat: winnerSeat, label: "Punto", points: 1 }];
+  }
+  return [];
 }
 
-function applyLanceScore(state: GameState, score: LanceScore): boolean {
+function lanceReason(
+  lance: Lance,
+  record: LanceRecord,
+  breakdown: HandBreakdown[],
+  handPoints: number,
+): string {
+  const parts: string[] = [];
+  if (record.acceptedAmount > 0) parts.push(`Envido ${record.acceptedAmount}`);
+  if (lance === "grande" || lance === "chica" || lance === "punto") {
+    if (record.acceptedAmount === 0) return "En paso (+1)";
+    if (lance === "punto") parts.push("Punto (+1)");
+    else parts[0] = `Envido ${record.acceptedAmount} (+${record.acceptedAmount})`;
+    return parts.join(" + ");
+  }
+  for (const row of breakdown) parts.push(`${row.label} (+${row.points})`);
+  if (parts.length === 0) return `Sin tantos (+${handPoints})`;
+  return parts.join(" + ");
+}
+
+function applyLanceScore(state: GameState, lance: Lance, score: LanceScore): boolean {
+  if (state.lanceRecords[lance]?.rejected) return false;
   if (score.winnerTeam === null || score.points <= 0) return false;
   addPiedras(state, score.winnerTeam, score.points);
   return checkJuegoWin(state);
@@ -693,12 +765,13 @@ function awardJuego(state: GameState, team: Team): void {
 }
 
 function finishEarly(state: GameState): void {
+  const stopped = "Parado al llegar a 40";
   state.roundSummary = {
-    grande: scoredOrEmpty(state, "grande"),
-    chica: scoredOrEmpty(state, "chica"),
-    pares: scoredOrEmpty(state, "pares"),
-    juego: state.lanceRecords.juego ? scoredOrEmpty(state, "juego") : null,
-    punto: state.lanceRecords.punto ? scoredOrEmpty(state, "punto") : null,
+    grande: state.lanceRecords.grande ? scoreLance(state, "grande") : emptyLanceScore(stopped),
+    chica: state.lanceRecords.chica ? scoreLance(state, "chica") : emptyLanceScore(stopped),
+    pares: state.lanceRecords.pares ? scoreLance(state, "pares") : emptyLanceScore(stopped),
+    juego: state.lanceRecords.juego ? scoreLance(state, "juego") : null,
+    punto: state.lanceRecords.punto ? scoreLance(state, "punto") : null,
     revealedHands: revealHands(state),
   };
   state.phase = state.winnerTeam !== null ? "finished" : "scoring";
@@ -707,26 +780,15 @@ function finishEarly(state: GameState): void {
   resetBet(state);
 }
 
-function scoredOrEmpty(state: GameState, lance: Lance): LanceScore {
-  const record = state.lanceRecords[lance];
-  if (!record) return { winnerTeam: null, points: 0, detail: "Lance not played." };
-  if (record.rejected) {
-    return {
-      winnerTeam: record.foldWinner,
-      points: record.dejePaid,
-      detail: `No quiero: deje ${record.dejePaid}.`,
-    };
-  }
-  return { winnerTeam: null, points: 0, detail: "Stopped before showdown." };
-}
-
 function buildRoundSummary(state: GameState, ordagoWinner: Team): RoundSummary {
+  const lanceScore = (lance: Lance): LanceScore =>
+    state.lanceRecords[lance] ? scoreLance(state, lance) : emptyLanceScore("No jugado");
   return {
-    grande: scoredOrEmpty(state, "grande"),
-    chica: scoredOrEmpty(state, "chica"),
-    pares: scoredOrEmpty(state, "pares"),
-    juego: state.lanceRecords.juego || state.lance === "juego" ? scoredOrEmpty(state, "juego") : null,
-    punto: state.lanceRecords.punto || state.lance === "punto" ? scoredOrEmpty(state, "punto") : null,
+    grande: lanceScore("grande"),
+    chica: lanceScore("chica"),
+    pares: lanceScore("pares"),
+    juego: state.lanceRecords.juego || state.lance === "juego" ? lanceScore("juego") : null,
+    punto: state.lanceRecords.punto || state.lance === "punto" ? lanceScore("punto") : null,
     revealedHands: revealHands(state),
     ordagoWinner,
   };
@@ -736,10 +798,11 @@ function partialSummary(
   state: GameState,
   parts: { grande: LanceScore; chica?: LanceScore; pares?: LanceScore },
 ): RoundSummary {
+  const stopped = emptyLanceScore("Parado al llegar a 40");
   return {
     grande: parts.grande,
-    chica: parts.chica ?? { winnerTeam: null, points: 0, detail: "Stopped at 40." },
-    pares: parts.pares ?? { winnerTeam: null, points: 0, detail: "Stopped at 40." },
+    chica: parts.chica ?? stopped,
+    pares: parts.pares ?? stopped,
     juego: null,
     punto: null,
     revealedHands: revealHands(state),
@@ -747,20 +810,69 @@ function partialSummary(
 }
 
 function winnerSeatForLance(state: GameState, lance: Lance): Seat | null {
-  if (lance === "grande") return bestSeat(state.hands, compareGrande, state.manoSeat);
-  if (lance === "chica") return bestSeat(state.hands, compareChica, state.manoSeat);
-  if (lance === "pares") {
-    return bestSeat(state.hands, comparePares, state.manoSeat, (hand) => analyzePares(hand).kind !== "none");
-  }
-  if (lance === "juego") {
-    return bestSeat(state.hands, compareJuego, state.manoSeat, hasJuego);
-  }
-  return bestSeat(state.hands, comparePunto, state.manoSeat);
+  return winnerForLance(state, lance)?.seat ?? null;
 }
 
-function describeLance(lance: Lance, winnerSeat: Seat, record: LanceRecord, points: number): string {
-  const how = record.acceptedAmount > 0 ? `accepted ${record.acceptedAmount}` : "paso";
-  return `${lance} won by seat ${winnerSeat} (${how}): ${points} piedras.`;
+function winnerForLance(state: GameState, lance: Lance) {
+  if (lance === "grande") return lanceWinner(state.hands, compareGrande, state.manoSeat);
+  if (lance === "chica") return lanceWinner(state.hands, compareChica, state.manoSeat);
+  if (lance === "pares") {
+    return lanceWinner(state.hands, comparePares, state.manoSeat, (hand) => analyzePares(hand).kind !== "none");
+  }
+  if (lance === "juego") {
+    return lanceWinner(state.hands, compareJuego, state.manoSeat, hasJuego);
+  }
+  return lanceWinner(state.hands, comparePunto, state.manoSeat);
+}
+
+function ordagoLanceScore(state: GameState, lance: Lance): LanceScore {
+  const outcome = winnerForLance(state, lance);
+  const reason = withMano("Órdago", outcome?.wonByMano ?? false);
+  return {
+    winnerTeam: outcome ? teamOf(outcome.seat) : state.lanceRecords[lance]?.proposingTeam ?? null,
+    points: 0,
+    detail: reason,
+    betPoints: 0,
+    handPoints: 0,
+    handBreakdown: [],
+    deje: false,
+    wonByMano: outcome?.wonByMano ?? false,
+    reason,
+  };
+}
+
+function emptyLanceScore(reason: string): LanceScore {
+  return {
+    winnerTeam: null,
+    points: 0,
+    detail: reason,
+    betPoints: 0,
+    handPoints: 0,
+    handBreakdown: [],
+    deje: false,
+    wonByMano: false,
+    reason,
+  };
+}
+
+function paresLabel(kind: "par" | "medias" | "duples"): string {
+  if (kind === "duples") return "Duples";
+  if (kind === "medias") return "Medias";
+  return "Par";
+}
+
+function withMano(reason: string, wonByMano: boolean): string {
+  return wonByMano ? `${reason} · Desempate por mano` : reason;
+}
+
+function dejePointsFor(state: GameState): number {
+  if (!state.pendingResponse) return 0;
+  return state.previousAmount === 0 ? 1 : state.previousAmount;
+}
+
+function envidoMaxAmount(state: GameState): number {
+  if (!state.pendingResponse) return MAX_ENVIDO_STAKE;
+  return Math.max(0, MAX_ENVIDO_STAKE - state.betAmount);
 }
 
 function canOpenBet(state: GameState, seat: Seat): boolean {
