@@ -9,6 +9,9 @@ export type StoredRoom = {
   seats: Room["seats"];
   game: Omit<GameState, "rng"> | null;
   lastActivity: number;
+  turnTimeoutAt?: number | null;
+  timeoutSeat?: Room["timeoutSeat"];
+  timeoutKey?: string | null;
 };
 
 export function serializeRoom(room: Room): StoredRoom {
@@ -22,6 +25,9 @@ export function serializeRoom(room: Room): StoredRoom {
     seats: [...room.seats],
     game,
     lastActivity: room.lastActivity,
+    turnTimeoutAt: room.turnTimeoutAt,
+    timeoutSeat: room.timeoutSeat,
+    timeoutKey: room.timeoutKey,
   };
 }
 
@@ -32,7 +38,17 @@ export function deserializeRoom(stored: StoredRoom): Room {
     status: stored.status,
     players,
     seats: [...stored.seats],
-    game: stored.game ? { ...stored.game, rng: defaultRng } : null,
+    game: stored.game
+      ? {
+          ...stored.game,
+          roundNumber: stored.game.roundNumber ?? 1,
+          refusedSeats: stored.game.refusedSeats ?? [],
+          rng: defaultRng,
+        }
+      : null,
     lastActivity: stored.lastActivity,
+    turnTimeoutAt: stored.turnTimeoutAt ?? null,
+    timeoutSeat: stored.timeoutSeat ?? null,
+    timeoutKey: stored.timeoutKey ?? null,
   };
 }

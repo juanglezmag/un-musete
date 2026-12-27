@@ -4,7 +4,7 @@ import { GameError } from "./engine/errors.js";
 import {
   actOverHttp,
   joinOverHttp,
-  markStale,
+  markFresh,
   parseClientEvent,
   stateOverHttp,
   type SignalNote,
@@ -40,12 +40,30 @@ export async function hostedState(roomCode: string, sessionToken: string): Promi
   state: ClientRoomState;
   signals: SignalNote[];
 }> {
-  return mutate(roomCode, async (rooms, room, query) => {
-    const state = stateOverHttp(rooms, room.roomCode, sessionToken);
-    const player = [...room.players.values()].find((entry) => entry.sessionToken === sessionToken);
-    const signals = player ? await takeSignals(query, room.roomCode, player.playerId) : [];
-    return { state, signals };
-  });
+  const code = normalizeRoomCode(roomCode);
+  const room = await loadRoom(code);
+  if (!room) throw new GameError("ROOM_NOT_FOUND", "No se encuentra la sala.");
+  const player = [...room.players.values()].find((entry) => entry.sessionToken === sessionToken);
+  if (!player) throw new GameError("PLAYER_NOT_FOUND", "No se encuentra el jugador.");
+
+  const now = Date.now();
+  markFresh(room, player.playerId, now);
+  const rooms = new RoomManager();
+  rooms.rooms.set(room.roomCode, room);
+  const before = clockSignature(room);
+  rooms.refreshPresence(room);
+  const timedOut = room.turnTimeoutAt !== null && now >= room.turnTimeoutAt;
+  if (clockSignature(room) !== before || timedOut) {
+    return mutate(code, async (lockedRooms, lockedRoom, query) => {
+      const state = stateOverHttp(lockedRooms, lockedRoom.roomCode, sessionToken);
+      const signals = await takeSignals(query, lockedRoom.roomCode, state.myPlayerId);
+      return { state, signals };
+    });
+  }
+
+  await touchLastSeen(code, sessionToken, now);
+  const signals = await takeSignals(sql, code, player.playerId);
+  return { state: rooms.clientState(room, player.playerId), signals };
 }
 
 export async function hostedAction(roomCode: string, sessionToken: string, rawEvent: unknown) {
@@ -80,15 +98,15 @@ async function mutate<T>(
       [code],
     );
     const stored = rows[0]?.payload;
-    if (!stored) throw new GameError("ROOM_NOT_FOUND", "Room not found.");
+    if (!stored) throw new GameError("ROOM_NOT_FOUND", "No se encuentra la sala.");
     const room = deserializeRoom(typeof stored === "string" ? JSON.parse(stored) as StoredRoom : stored);
     if (Date.now() - room.lastActivity > ROOM_TTL_MS) {
       await query("delete from mus_rooms where room_code = $1", [code]);
-      throw new GameError("ROOM_NOT_FOUND", "Room not found.");
+      throw new GameError("ROOM_NOT_FOUND", "No se encuentra la sala.");
     }
-    markStale(room);
     const rooms = new RoomManager();
     rooms.rooms.set(room.roomCode, room);
+    rooms.refreshPresence(room);
     const result = await fn(rooms, room, query);
     const saved = rooms.getRoom(code) ?? room;
     await query(
@@ -114,6 +132,37 @@ async function takeSignals(query: SqlQuery, roomCode: string, playerId: string):
     [roomCode, playerId],
   );
   return rows.map((row) => ({ fromPlayerId: row.from_player_id, payload: row.payload }));
+}
+
+async function touchLastSeen(roomCode: string, sessionToken: string, now: number): Promise<void> {
+  await sql(
+    `update mus_rooms
+     set payload = jsonb_set(
+       payload,
+       '{players}',
+       (
+         select coalesce(jsonb_agg(
+           case
+             when elem->>'sessionToken' = $2
+               then elem || jsonb_build_object('lastSeen', $3::bigint, 'connected', true)
+             else elem
+           end
+           order by ord
+         ), '[]'::jsonb)
+         from jsonb_array_elements(payload->'players') with ordinality as t(elem, ord)
+       )
+     ),
+     last_activity = now()
+     where room_code = $1`,
+    [roomCode, sessionToken, now],
+  );
+}
+
+function clockSignature(room: Room): string {
+  const connected = [...room.players.values()]
+    .map((entry) => `${entry.playerId}:${entry.connected ? 1 : 0}`)
+    .join("|");
+  return `${connected}:${room.turnTimeoutAt ?? ""}:${room.timeoutSeat ?? ""}`;
 }
 
 async function sweepExpired(): Promise<void> {

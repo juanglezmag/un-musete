@@ -6,7 +6,7 @@ import { WebSocketServer } from "ws";
 import { WS_PATH } from "@mus/shared";
 import { handleHttp } from "./http.js";
 import { RoomManager } from "./rooms.js";
-import { attachSocket } from "./ws.js";
+import { attachSocket, broadcastState } from "./ws.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 const ROOM_TTL_MS = Number(process.env.ROOM_TTL_MS ?? 2 * 60 * 60 * 1000);
@@ -33,6 +33,13 @@ server.on("upgrade", (req, socket, head) => {
 
 const sweeper = setInterval(() => rooms.sweep(), 60_000);
 sweeper.unref();
+
+const ticker = setInterval(() => {
+  for (const room of rooms.rooms.values()) {
+    if (rooms.tick(room)) broadcastState(room, rooms);
+  }
+}, 1_000);
+ticker.unref();
 
 server.listen(PORT, () => {
   const mode = webDist ? `serving ${webDist}` : "API only (web dist not found)";

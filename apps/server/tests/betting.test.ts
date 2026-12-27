@@ -29,6 +29,10 @@ describe("betting", () => {
     expect(state.pendingResponse).toBe(true);
     expect(legalActions(state, 1)).toEqual(["quiero", "no_quiero", "envido", "ordago"]);
     applyBet(state, 1, { type: "no_quiero" });
+    expect(state.phase).toBe("grande");
+    expect(state.turnSeat).toBe(3);
+    expect(state.piedras).toEqual([0, 0]);
+    applyBet(state, 3, { type: "no_quiero" });
     expect(state.piedras).toEqual([1, 0]);
     expect(state.phase).toBe("chica");
     expect(state.lanceRecords.grande?.dejePaid).toBe(1);
@@ -40,6 +44,9 @@ describe("betting", () => {
     applyBet(state, 1, { type: "envido", amount: 2 });
     expect(state.betAmount).toBe(4);
     applyBet(state, 2, { type: "no_quiero" });
+    expect(state.turnSeat).toBe(0);
+    expect(state.piedras).toEqual([0, 0]);
+    applyBet(state, 0, { type: "no_quiero" });
     expect(state.piedras).toEqual([0, 2]);
     expect(state.lanceRecords.grande?.dejePaid).toBe(2);
   });
@@ -67,6 +74,8 @@ describe("betting", () => {
     const state = bettingGame();
     applyBet(state, 0, { type: "ordago" });
     applyBet(state, 1, { type: "no_quiero" });
+    expect(state.turnSeat).toBe(3);
+    applyBet(state, 3, { type: "no_quiero" });
     expect(state.piedras).toEqual([1, 0]);
     expect(state.juegos).toEqual([0, 0]);
     expect(state.phase).toBe("chica");
@@ -107,7 +116,8 @@ describe("betting", () => {
     applyBet(state, 0, { type: "paso" });
     expect(legalActions(state, 1)).toEqual(["paso", "envido", "ordago"]);
     applyBet(state, 1, { type: "paso" });
-    expect(legalActions(state, 2)).toEqual(["paso"]);
+    expect(state.phase).not.toBe("pares");
+    expect(state.turnSeat).not.toBe(2);
     expect(() => applyBet(state, 2, { type: "envido", amount: 2 })).toThrow(GameError);
   });
 });

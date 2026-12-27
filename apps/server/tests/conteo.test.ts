@@ -105,6 +105,7 @@ describe("official counting", () => {
     applyBet(state, 0, { type: "envido", amount: 2 });
     expect(currentBetState(state)?.dejePoints).toBe(1);
     applyBet(state, 1, { type: "no_quiero" });
+    applyBet(state, 3, { type: "no_quiero" });
     expect(state.piedras).toEqual([1, 0]);
     pasoUntilScoring(state);
     expect(state.roundSummary?.grande.deje).toBe(true);
@@ -127,6 +128,7 @@ describe("official counting", () => {
       maxAmount: 33,
     });
     applyBet(state, 2, { type: "no_quiero" });
+    applyBet(state, 0, { type: "no_quiero" });
     expect(state.piedras).toEqual([0, 2]);
     expect(state.lanceRecords.grande?.dejePaid).toBe(2);
     pasoUntilScoring(state);
@@ -138,6 +140,7 @@ describe("official counting", () => {
     const state = openGrande(grandeHands, [39, 0]);
     applyBet(state, 0, { type: "envido", amount: 5 });
     applyBet(state, 1, { type: "no_quiero" });
+    applyBet(state, 3, { type: "no_quiero" });
     expect(state.juegos).toEqual([1, 0]);
     expect(state.piedras).toEqual([0, 0]);
     expect(state.phase).toBe("scoring");
@@ -154,6 +157,7 @@ describe("official counting", () => {
     applyBet(state, 2, { type: "envido", amount: 2 });
     expect(currentBetState(state)?.dejePoints).toBe(4);
     applyBet(state, 3, { type: "no_quiero" });
+    applyBet(state, 1, { type: "no_quiero" });
     expect(state.piedras).toEqual([0, 0]);
     expect(state.juegos).toEqual([1, 0]);
     expect(state.phase).toBe("scoring");

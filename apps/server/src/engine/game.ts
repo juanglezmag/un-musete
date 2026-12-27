@@ -69,6 +69,8 @@ export type GameState = {
   roundSummary: RoundSummary | null;
   winnerTeam: Team | null;
   lastCalls: [string | undefined, string | undefined, string | undefined, string | undefined];
+  roundNumber: number;
+  refusedSeats: Seat[];
   rng: () => number;
 };
 
@@ -127,16 +129,16 @@ export function applyMus(state: GameState, seat: Seat, mus: boolean): void {
 export function applyDiscard(state: GameState, seat: Seat, cardIndices: number[]): void {
   requirePhase(state, "discard");
   if (state.discarded[seat]) {
-    throw new GameError("ALREADY_DISCARDED", "You already discarded this round.");
+    throw new GameError("ALREADY_DISCARDED", "Ya has descartado en esta mano.");
   }
   const unique = [...new Set(cardIndices)];
   if (unique.length < 1 || unique.length > 4 || unique.length !== cardIndices.length) {
-    throw new GameError("INVALID_DISCARD", "Discard 1 to 4 distinct cards.");
+    throw new GameError("INVALID_DISCARD", "Descarta de 1 a 4 cartas distintas.");
   }
   const hand = state.hands[seat];
   for (const index of unique) {
     if (!Number.isInteger(index) || index < 0 || index >= hand.length) {
-      throw new GameError("INVALID_DISCARD", "Card index is out of range.");
+      throw new GameError("INVALID_DISCARD", "Esa carta no está en tu mano.");
     }
   }
 
@@ -154,9 +156,22 @@ export function applyDiscard(state: GameState, seat: Seat, cardIndices: number[]
   }
 }
 
+export function applySkipDiscard(state: GameState, seat: Seat): void {
+  requirePhase(state, "discard");
+  if (state.discarded[seat]) {
+    throw new GameError("ALREADY_DISCARDED", "Ya has descartado en esta mano.");
+  }
+  state.pendingDiscards[seat] = [];
+  state.discarded[seat] = true;
+  state.lastCalls[seat] = "sin descarte";
+  if (state.discarded.every(Boolean)) {
+    finishDiscard(state);
+  }
+}
+
 export function applyBet(state: GameState, seat: Seat, action: BetAction): void {
   if (!isBettingPhase(state.phase) || state.lance === null) {
-    throw new GameError("INVALID_PHASE", "Betting is not open.");
+    throw new GameError("INVALID_PHASE", "Ahora no se puede apostar.");
   }
   requireTurn(state, seat);
 
@@ -177,20 +192,31 @@ export function applyBet(state: GameState, seat: Seat, action: BetAction): void 
       applyNoQuiero(state, seat);
       return;
     default:
-      throw new GameError("INVALID_ACTION", "Unknown bet action.");
+      throw new GameError("INVALID_ACTION", "Esa jugada no es válida.");
   }
 }
 
 export function applyNextRound(state: GameState): void {
   if (state.phase !== "scoring") {
-    throw new GameError("INVALID_PHASE", "The next round can start only after scoring.");
+    throw new GameError("INVALID_PHASE", "La siguiente mano solo empieza tras el conteo.");
   }
   if (state.winnerTeam !== null) {
-    throw new GameError("MATCH_OVER", "The match is already finished.");
+    throw new GameError("MATCH_OVER", "La partida ya ha terminado.");
   }
   state.manoSeat = nextSeat(state.manoSeat);
+  state.roundNumber += 1;
   dealNewHand(state);
   beginMus(state);
+}
+
+export function isDuplicateNextRound(state: GameState, roundNumber?: number): boolean {
+  if (roundNumber !== undefined && roundNumber < state.roundNumber) return true;
+  return (
+    state.phase === "mus" &&
+    state.roundNumber > 1 &&
+    state.musSpoken === 0 &&
+    state.lastCalls.every((call) => call === undefined)
+  );
 }
 
 export function legalActions(state: GameState, seat: Seat | null): string[] {
@@ -271,6 +297,8 @@ function blankState(rng: () => number, manoSeat: Seat): GameState {
     roundSummary: null,
     winnerTeam: null,
     lastCalls: [undefined, undefined, undefined, undefined],
+    roundNumber: 1,
+    refusedSeats: [],
     rng,
   };
 }
@@ -323,12 +351,12 @@ function drawCard(state: GameState, heldBack: Card[]): Card {
     } else if (heldBack.length > 0) {
       state.deck = shuffle(heldBack.splice(0, heldBack.length), state.rng);
     } else {
-      throw new GameError("DECK_EMPTY", "No cards left to deal.");
+      throw new GameError("DECK_EMPTY", "No quedan cartas para repartir.");
     }
   }
   const card = state.deck.pop();
   if (!card) {
-    throw new GameError("DECK_EMPTY", "No cards left to deal.");
+    throw new GameError("DECK_EMPTY", "No quedan cartas para repartir.");
   }
   return card;
 }
@@ -356,6 +384,8 @@ function beginLance(state: GameState, lance: Lance): void {
       return;
     }
   }
+
+  state.turnSeat = turnFrom(state, state.manoSeat);
 }
 
 function beginJuegoOrPunto(state: GameState): void {
@@ -387,31 +417,31 @@ function skipBetting(state: GameState, lance: Lance): void {
 
 function applyPaso(state: GameState, seat: Seat): void {
   if (state.pendingResponse) {
-    throw new GameError("INVALID_ACTION", "A pending bet must be answered.");
+    throw new GameError("INVALID_ACTION", "Hay que responder a la apuesta.");
   }
   state.lastCalls[seat] = "paso";
   state.pasoCount += 1;
-  if (state.pasoCount === 4) {
+  if (state.pasoCount >= eligibleCount(state)) {
     closeLancePassed(state);
     return;
   }
-  state.turnSeat = nextSeat(seat);
+  state.turnSeat = turnAfter(state, seat);
 }
 
 function applyEnvido(state: GameState, seat: Seat, amount?: number): void {
   if (!canOpenBet(state, seat)) {
-    throw new GameError("CANNOT_BET", "You cannot envidar this lance.");
+    throw new GameError("CANNOT_BET", "No puedes envidar en este lance.");
   }
   if (state.isOrdago) {
-    throw new GameError("INVALID_ACTION", "An órdago must be answered with quiero or no quiero.");
+    throw new GameError("INVALID_ACTION", "Un órdago solo se responde con quiero o no quiero.");
   }
   if (!state.pendingResponse) {
     const stake = amount ?? MIN_ENVIDO;
     if (!Number.isInteger(stake) || stake < MIN_ENVIDO) {
-      throw new GameError("INVALID_AMOUNT", "An opening envido must be an integer of at least 2.");
+      throw new GameError("INVALID_AMOUNT", "El envite inicial debe ser un entero de al menos 2.");
     }
     if (stake > MAX_ENVIDO_STAKE) {
-      throw new GameError("INVALID_AMOUNT", "An opening envido cannot exceed 39. Use órdago to play for the juego.");
+      throw new GameError("INVALID_AMOUNT", "El envite inicial no puede pasar de 39. Usa órdago para jugarte el juego.");
     }
     state.previousAmount = 0;
     state.betAmount = stake;
@@ -419,30 +449,32 @@ function applyEnvido(state: GameState, seat: Seat, amount?: number): void {
     state.pendingResponse = true;
     state.isOrdago = false;
     state.pasoCount = 0;
+    state.refusedSeats = [];
     state.lastCalls[seat] = `envido ${stake}`;
-    state.turnSeat = nextSeat(seat);
+    state.turnSeat = turnAfter(state, seat);
     return;
   }
 
   const raise = amount ?? MIN_ENVIDO;
   if (!Number.isInteger(raise) || raise < MIN_ENVIDO) {
-    throw new GameError("INVALID_AMOUNT", "A raise must add an integer of at least 2.");
+    throw new GameError("INVALID_AMOUNT", "La subida debe sumar un entero de al menos 2.");
   }
   if (state.betAmount + raise > MAX_ENVIDO_STAKE) {
-    throw new GameError("INVALID_AMOUNT", "That raise reaches 40 or more. Use órdago.");
+    throw new GameError("INVALID_AMOUNT", "Esa subida llega a 40 o más. Usa órdago.");
   }
   state.previousAmount = state.betAmount;
   state.betAmount = state.betAmount + raise;
   state.proposingTeam = teamOf(seat);
   state.pendingResponse = true;
   state.isOrdago = false;
+  state.refusedSeats = [];
   state.lastCalls[seat] = `envido ${raise} más`;
-  state.turnSeat = nextSeat(seat);
+  state.turnSeat = turnAfter(state, seat);
 }
 
 function applyOrdago(state: GameState, seat: Seat): void {
   if (!canOpenBet(state, seat)) {
-    throw new GameError("CANNOT_BET", "You cannot throw an órdago on this lance.");
+    throw new GameError("CANNOT_BET", "No puedes lanzar órdago en este lance.");
   }
   if (state.pendingResponse) {
     state.previousAmount = state.betAmount;
@@ -454,16 +486,17 @@ function applyOrdago(state: GameState, seat: Seat): void {
   state.pendingResponse = true;
   state.isOrdago = true;
   state.pasoCount = 0;
+  state.refusedSeats = [];
   state.lastCalls[seat] = "órdago";
-  state.turnSeat = nextSeat(seat);
+  state.turnSeat = turnAfter(state, seat);
 }
 
 function applyQuiero(state: GameState, seat: Seat): void {
   if (!state.pendingResponse || state.proposingTeam === null || state.lance === null) {
-    throw new GameError("INVALID_ACTION", "There is no bet to accept.");
+    throw new GameError("INVALID_ACTION", "No hay ninguna apuesta que aceptar.");
   }
   if (teamOf(seat) === state.proposingTeam) {
-    throw new GameError("INVALID_ACTION", "Your team proposed this bet.");
+    throw new GameError("INVALID_ACTION", "Tu pareja ha propuesto esta apuesta.");
   }
   state.lastCalls[seat] = "quiero";
   if (state.isOrdago) {
@@ -475,14 +508,20 @@ function applyQuiero(state: GameState, seat: Seat): void {
 
 function applyNoQuiero(state: GameState, seat: Seat): void {
   if (!state.pendingResponse || state.proposingTeam === null || state.lance === null) {
-    throw new GameError("INVALID_ACTION", "There is no bet to refuse.");
+    throw new GameError("INVALID_ACTION", "No hay ninguna apuesta que rechazar.");
   }
   if (teamOf(seat) === state.proposingTeam) {
-    throw new GameError("INVALID_ACTION", "Your team proposed this bet.");
+    throw new GameError("INVALID_ACTION", "Tu pareja ha propuesto esta apuesta.");
+  }
+  if (!state.refusedSeats.includes(seat)) state.refusedSeats.push(seat);
+  state.lastCalls[seat] = "no quiero";
+  const partner = ((seat + 2) % 4) as Seat;
+  if (canOpenBet(state, partner) && !state.refusedSeats.includes(partner)) {
+    state.turnSeat = partner;
+    return;
   }
   const deje = state.previousAmount === 0 ? 1 : state.previousAmount;
   const winner = state.proposingTeam;
-  state.lastCalls[seat] = "no quiero";
   addPiedras(state, winner, deje);
   state.lanceRecords[state.lance] = {
     lance: state.lance,
@@ -885,19 +924,40 @@ function canOpenBet(state: GameState, seat: Seat): boolean {
   return true;
 }
 
+function eligibleCount(state: GameState): number {
+  let count = 0;
+  for (const seat of [0, 1, 2, 3] as Seat[]) {
+    if (canOpenBet(state, seat)) count += 1;
+  }
+  return count;
+}
+
+function turnFrom(state: GameState, start: Seat): Seat {
+  let seat = start;
+  for (let i = 0; i < 4; i++) {
+    if (canOpenBet(state, seat)) return seat;
+    seat = nextSeat(seat);
+  }
+  return start;
+}
+
+function turnAfter(state: GameState, seat: Seat): Seat {
+  return turnFrom(state, nextSeat(seat));
+}
+
 function isBettingPhase(phase: GamePhase): boolean {
   return phase === "grande" || phase === "chica" || phase === "pares" || phase === "juego" || phase === "punto";
 }
 
 function requirePhase(state: GameState, phase: GamePhase): void {
   if (state.phase !== phase) {
-    throw new GameError("INVALID_PHASE", `Expected phase ${phase}.`);
+    throw new GameError("INVALID_PHASE", `Se esperaba la fase ${phase}.`);
   }
 }
 
 function requireTurn(state: GameState, seat: Seat): void {
   if (state.turnSeat !== seat) {
-    throw new GameError("NOT_YOUR_TURN", "It is not your turn.");
+    throw new GameError("NOT_YOUR_TURN", "No es tu turno.");
   }
 }
 
@@ -912,6 +972,7 @@ function resetBet(state: GameState): void {
   state.pendingResponse = false;
   state.isOrdago = false;
   state.previousAmount = 0;
+  state.refusedSeats = [];
 }
 
 function emptyAcceptedBets(): Record<Lance, LanceBetInfo | null> {

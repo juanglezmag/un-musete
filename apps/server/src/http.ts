@@ -38,7 +38,7 @@ export function handleHttp(
       sendJson(res, statusFor(error.code), { code: error.code, message: error.message });
       return;
     }
-    sendJson(res, 500, { code: "INTERNAL", message: "Unexpected server error." });
+    sendJson(res, 500, { code: "INTERNAL", message: "Error inesperado del servidor." });
   });
 }
 
@@ -86,7 +86,7 @@ async function handleHttpAsync(
   if (req.method === "GET" && stateMatch) {
     const sessionToken = header(req, "x-mus-session");
     if (!sessionToken) {
-      sendJson(res, 401, { code: "NOT_JOINED", message: "Join a room first." });
+      sendJson(res, 401, { code: "NOT_JOINED", message: "Primero entra en una sala." });
       return;
     }
     const roomCode = decodeURIComponent(stateMatch[1]!);
@@ -100,7 +100,7 @@ async function handleHttpAsync(
     const body = await readJson(req);
     const sessionToken = typeof body.sessionToken === "string" ? body.sessionToken : "";
     if (!sessionToken) {
-      sendJson(res, 401, { code: "NOT_JOINED", message: "Join a room first." });
+      sendJson(res, 401, { code: "NOT_JOINED", message: "Primero entra en una sala." });
       return;
     }
     const state = actOverHttp(
@@ -115,7 +115,7 @@ async function handleHttpAsync(
   }
 
   if (url.pathname.startsWith("/api/")) {
-    sendJson(res, 404, { code: "NOT_FOUND", message: "Unknown API route." });
+    sendJson(res, 404, { code: "NOT_FOUND", message: "Ruta de API desconocida." });
     return;
   }
 
@@ -124,14 +124,14 @@ async function handleHttpAsync(
     return;
   }
 
-  sendJson(res, 404, { code: "NOT_FOUND", message: "Not found." });
+  sendJson(res, 404, { code: "NOT_FOUND", message: "No encontrado." });
 }
 
 function serveStatic(req: IncomingMessage, res: ServerResponse, webDist: string, pathname: string): void {
   const safePath = pathname === "/" ? "/index.html" : pathname;
   const resolved = path.normalize(path.join(webDist, safePath));
   if (!resolved.startsWith(webDist)) {
-    sendJson(res, 403, { code: "FORBIDDEN", message: "Forbidden." });
+    sendJson(res, 403, { code: "FORBIDDEN", message: "Prohibido." });
     return;
   }
 
@@ -140,7 +140,7 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, webDist: string,
     : path.join(webDist, "index.html");
 
   if (!existsSync(filePath)) {
-    sendJson(res, 404, { code: "NOT_FOUND", message: "Web app is not built." });
+    sendJson(res, 404, { code: "NOT_FOUND", message: "La aplicación web no está compilada." });
     return;
   }
 
@@ -160,7 +160,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
     if (size > 32_768) {
-      throw new GameError("BAD_JSON", "Request body is too large.");
+      throw new GameError("BAD_JSON", "El cuerpo de la petición es demasiado grande.");
     }
     chunks.push(buffer);
   }
@@ -168,12 +168,12 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   try {
     const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
     if (!parsed || typeof parsed !== "object") {
-      throw new GameError("BAD_JSON", "Message must be JSON.");
+      throw new GameError("BAD_JSON", "El mensaje debe ser JSON.");
     }
     return parsed as Record<string, unknown>;
   } catch (error) {
     if (error instanceof GameError) throw error;
-    throw new GameError("BAD_JSON", "Message must be JSON.");
+    throw new GameError("BAD_JSON", "El mensaje debe ser JSON.");
   }
 }
 

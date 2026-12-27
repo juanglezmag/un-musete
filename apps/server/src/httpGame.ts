@@ -2,7 +2,6 @@ import type { BetActionType, ClientEvent, Seat } from "@mus/shared";
 import { GameError } from "./engine/errors.js";
 import { RoomManager, type Room } from "./rooms.js";
 
-const STALE_MS = 20_000;
 const BET_ACTIONS: readonly BetActionType[] = ["paso", "envido", "ordago", "quiero", "no_quiero"];
 
 export type SignalNote = { fromPlayerId: string; payload: unknown };
@@ -35,14 +34,8 @@ export function markFresh(room: Room, playerId: string, now = Date.now()): void 
   if (!player) return;
   player.connected = true;
   player.lastSeen = now;
-}
-
-export function markStale(room: Room, now = Date.now()): void {
-  for (const player of room.players.values()) {
-    if (player.lastSeen !== undefined && now - player.lastSeen > STALE_MS) {
-      player.connected = false;
-    }
-  }
+  player.httpSeen = true;
+  player.transportDroppedAt = undefined;
 }
 
 export function joinOverHttp(
@@ -53,6 +46,7 @@ export function joinOverHttp(
 ): { playerId: string; seat: Seat | null; sessionToken: string; state: ReturnType<RoomManager["clientState"]> } {
   const { room, player } = rooms.join(roomCode, name, sessionToken);
   markFresh(room, player.playerId);
+  rooms.tick(room);
   return {
     playerId: player.playerId,
     seat: player.seat,
@@ -63,11 +57,11 @@ export function joinOverHttp(
 
 export function stateOverHttp(rooms: RoomManager, roomCode: string, sessionToken: string) {
   const room = rooms.getRoom(roomCode);
-  if (!room) throw new GameError("ROOM_NOT_FOUND", "Room not found.");
+  if (!room) throw new GameError("ROOM_NOT_FOUND", "No se encuentra la sala.");
   const player = [...room.players.values()].find((entry) => entry.sessionToken === sessionToken);
-  if (!player) throw new GameError("PLAYER_NOT_FOUND", "Player not found.");
+  if (!player) throw new GameError("PLAYER_NOT_FOUND", "No se encuentra el jugador.");
   markFresh(room, player.playerId);
-  markStale(room);
+  rooms.tick(room);
   return rooms.clientState(room, player.playerId);
 }
 
@@ -79,11 +73,11 @@ export function actOverHttp(
   event: ClientEvent,
 ): ReturnType<RoomManager["clientState"]> {
   const room = rooms.getRoom(roomCode);
-  if (!room) throw new GameError("ROOM_NOT_FOUND", "Room not found.");
+  if (!room) throw new GameError("ROOM_NOT_FOUND", "No se encuentra la sala.");
   const player = [...room.players.values()].find((entry) => entry.sessionToken === sessionToken);
-  if (!player) throw new GameError("PLAYER_NOT_FOUND", "Player not found.");
+  if (!player) throw new GameError("PLAYER_NOT_FOUND", "No se encuentra el jugador.");
   markFresh(room, player.playerId);
-  markStale(room);
+  rooms.tick(room);
 
   switch (event.type) {
     case "pick_seat":
@@ -102,19 +96,19 @@ export function actOverHttp(
       rooms.bet(room, player.playerId, { action: event.action, amount: event.amount });
       break;
     case "next_round":
-      rooms.nextRound(room, player.playerId);
+      rooms.nextRound(room, player.playerId, event.roundNumber);
       break;
     case "rtc:media_state":
       rooms.setMedia(room, player.playerId, event.video, event.audio);
       break;
     case "rtc:signal":
       if (!room.players.has(event.toPlayerId)) {
-        throw new GameError("PLAYER_NOT_FOUND", "Signal target is not in this room.");
+        throw new GameError("PLAYER_NOT_FOUND", "Ese jugador no está en la sala.");
       }
       signals.push(room.roomCode, event.toPlayerId, player.playerId, event.payload);
       break;
     default:
-      throw new GameError("UNKNOWN_EVENT", "Unknown event.");
+      throw new GameError("UNKNOWN_EVENT", "Evento desconocido.");
   }
 
   return rooms.clientState(room, player.playerId);
@@ -122,7 +116,7 @@ export function actOverHttp(
 
 export function parseClientEvent(data: unknown): ClientEvent {
   if (!data || typeof data !== "object" || !("type" in data) || typeof data.type !== "string") {
-    throw new GameError("BAD_EVENT", "Message must include a type.");
+    throw new GameError("BAD_EVENT", "El mensaje debe incluir un tipo.");
   }
   const record = data as Record<string, unknown>;
   switch (record.type) {
@@ -140,19 +134,22 @@ export function parseClientEvent(data: unknown): ClientEvent {
     case "bet_action": {
       const action = record.action;
       if (typeof action !== "string" || !BET_ACTIONS.includes(action as BetActionType)) {
-        throw new GameError("INVALID_ACTION", "Unknown bet action.");
+        throw new GameError("INVALID_ACTION", "Esa jugada no es válida.");
       }
       const event: ClientEvent = { type: "bet_action", action: action as BetActionType };
       if (typeof record.amount === "number") event.amount = record.amount;
       return event;
     }
-    case "next_round":
-      return { type: "next_round" };
+    case "next_round": {
+      const event: ClientEvent = { type: "next_round" };
+      if (typeof record.roundNumber === "number") event.roundNumber = record.roundNumber;
+      return event;
+    }
     case "rtc:signal":
       return { type: "rtc:signal", toPlayerId: String(record.toPlayerId ?? ""), payload: record.payload };
     case "rtc:media_state":
       return { type: "rtc:media_state", video: Boolean(record.video), audio: Boolean(record.audio) };
     default:
-      throw new GameError("UNKNOWN_EVENT", "Unknown event.");
+      throw new GameError("UNKNOWN_EVENT", "Evento desconocido.");
   }
 }

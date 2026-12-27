@@ -138,6 +138,10 @@ export type ClientRoomState = {
   scores: Scores;
   roundSummary: RoundSummary | null;
   winnerTeam: Team | null;
+  /** 1 on the first dealt hand; increments when the next hand is dealt. */
+  roundNumber: number;
+  /** Epoch ms when a disconnected player's turn is auto-played; otherwise null. */
+  turnTimeoutAt: number | null;
 };
 
 /** POST /api/rooms */
@@ -169,7 +173,7 @@ export type DiscardPayload = { cardIndices: number[] };
 
 export type BetActionPayload = { action: BetActionType; amount?: number };
 
-export type NextRoundPayload = { [key: string]: never };
+export type NextRoundPayload = { roundNumber?: number };
 
 export type RtcSignalPayload = { toPlayerId: string; payload: unknown };
 
@@ -192,7 +196,7 @@ export type ClientEvent =
   | ({ type: "mus_decision" } & MusDecisionPayload)
   | ({ type: "discard" } & DiscardPayload)
   | ({ type: "bet_action" } & BetActionPayload)
-  | { type: "next_round" }
+  | ({ type: "next_round" } & NextRoundPayload)
   | ({ type: "rtc:signal" } & RtcSignalPayload)
   | ({ type: "rtc:media_state" } & RtcMediaStatePayload);
 

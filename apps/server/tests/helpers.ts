@@ -32,9 +32,9 @@ export function allMus(state: GameState): void {
 }
 
 export function pasoLance(state: GameState): void {
+  const phase = state.phase;
   for (let i = 0; i < 4; i++) {
-    if (state.phase === "scoring" || state.phase === "finished") return;
-    if (state.turnSeat === null) return;
+    if (state.phase !== phase || state.turnSeat === null) return;
     applyBet(state, state.turnSeat, { type: "paso" });
   }
 }

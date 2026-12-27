@@ -12,8 +12,10 @@ import {
   applyDiscard,
   applyMus,
   applyNextRound,
+  applySkipDiscard,
   currentBetState,
   GameError,
+  isDuplicateNextRound,
   legalActions as gameLegalActions,
   scoresOf,
   startMatch,
@@ -23,6 +25,8 @@ import {
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_CODE_LENGTH = 6;
 const MAX_NAME_LENGTH = 24;
+export const DISCONNECT_GRACE_MS = 6_000;
+export const TURN_TIMEOUT_MS = 30_000;
 
 export type RoomPlayer = {
   playerId: string;
@@ -33,6 +37,9 @@ export type RoomPlayer = {
   video: boolean;
   audio: boolean;
   lastSeen?: number;
+  socketLive?: boolean;
+  httpSeen?: boolean;
+  transportDroppedAt?: number;
 };
 
 export type Room = {
@@ -42,6 +49,9 @@ export type Room = {
   seats: [string | null, string | null, string | null, string | null];
   game: GameState | null;
   lastActivity: number;
+  turnTimeoutAt: number | null;
+  timeoutSeat: Seat | null;
+  timeoutKey: string | null;
 };
 
 export type RoomInfo = {
@@ -73,6 +83,9 @@ export class RoomManager {
       seats: [null, null, null, null],
       game: null,
       lastActivity: this.now(),
+      turnTimeoutAt: null,
+      timeoutSeat: null,
+      timeoutKey: null,
     };
     this.rooms.set(roomCode, room);
     return roomCode;
@@ -106,21 +119,22 @@ export class RoomManager {
     if (sessionToken) {
       const existing = [...room.players.values()].find((player) => player.sessionToken === sessionToken);
       if (existing) {
-        existing.connected = true;
-        existing.lastSeen = this.now();
+        this.markPresent(existing);
+        if (existing.seat === null) this.autoSeat(room, existing);
+        this.syncTurnClock(room);
         return { room, player: existing, rejoined: true };
       }
     }
 
     const trimmed = name.trim();
     if (trimmed.length < 1 || trimmed.length > MAX_NAME_LENGTH) {
-      throw new GameError("INVALID_NAME", "Name must be 1 to 24 characters.");
+      throw new GameError("INVALID_NAME", "El nombre debe tener entre 1 y 24 caracteres.");
     }
     if (room.players.size >= 4) {
-      throw new GameError("ROOM_FULL", "This room already has 4 players.");
+      throw new GameError("ROOM_FULL", "Esta sala ya tiene 4 jugadores.");
     }
     if (room.status !== "lobby") {
-      throw new GameError("GAME_IN_PROGRESS", "This room is already playing.");
+      throw new GameError("GAME_IN_PROGRESS", "Esta sala ya está jugando.");
     }
 
     const player: RoomPlayer = {
@@ -134,6 +148,7 @@ export class RoomManager {
       lastSeen: this.now(),
     };
     room.players.set(player.playerId, player);
+    this.autoSeat(room, player);
     return { room, player, rejoined: false };
   }
 
@@ -143,21 +158,60 @@ export class RoomManager {
     const player = room.players.get(playerId);
     if (!player) return;
     player.connected = false;
+    player.socketLive = false;
+    player.transportDroppedAt = this.now() - DISCONNECT_GRACE_MS;
+    this.syncTurnClock(room);
     this.touch(room);
+  }
+
+  noteTransportDrop(roomCode: string, playerId: string): void {
+    const room = this.rooms.get(normalizeRoomCode(roomCode));
+    if (!room) return;
+    const player = room.players.get(playerId);
+    if (!player) return;
+    player.socketLive = false;
+    player.transportDroppedAt = this.now();
+    this.touch(room);
+  }
+
+  markSocketLive(room: Room, playerId: string): void {
+    const player = room.players.get(playerId);
+    if (!player) return;
+    player.socketLive = true;
+    this.markPresent(player);
+    this.syncTurnClock(room);
+  }
+
+  refreshPresence(room: Room): void {
+    const now = this.now();
+    for (const player of room.players.values()) {
+      if (player.socketLive) {
+        player.connected = true;
+        continue;
+      }
+      if (player.transportDroppedAt !== undefined) {
+        player.connected = now - player.transportDroppedAt < DISCONNECT_GRACE_MS;
+        continue;
+      }
+      if (player.httpSeen && player.lastSeen !== undefined && now - player.lastSeen > DISCONNECT_GRACE_MS) {
+        player.connected = false;
+      }
+    }
+    this.syncTurnClock(room);
   }
 
   pickSeat(room: Room, playerId: string, seat: Seat): void {
     this.touch(room);
     if (room.status !== "lobby") {
-      throw new GameError("INVALID_PHASE", "Seats can only be picked in the lobby.");
+      throw new GameError("INVALID_PHASE", "Solo se puede elegir asiento en el lobby.");
     }
     if (seat !== 0 && seat !== 1 && seat !== 2 && seat !== 3) {
-      throw new GameError("INVALID_SEAT", "Seat must be 0, 1, 2, or 3.");
+      throw new GameError("INVALID_SEAT", "El asiento debe ser 0, 1, 2 o 3.");
     }
     const player = this.requirePlayer(room, playerId);
     const occupant = room.seats[seat];
     if (occupant && occupant !== playerId) {
-      throw new GameError("SEAT_TAKEN", "That seat is already taken.");
+      throw new GameError("SEAT_TAKEN", "Ese asiento ya está ocupado.");
     }
     if (player.seat !== null) {
       room.seats[player.seat] = null;
@@ -170,29 +224,32 @@ export class RoomManager {
     this.touch(room);
     this.requirePlayer(room, playerId);
     if (room.status !== "lobby") {
-      throw new GameError("INVALID_PHASE", "The match has already started.");
+      throw new GameError("INVALID_PHASE", "La partida ya ha empezado.");
     }
     if (room.seats.some((id) => id === null)) {
-      throw new GameError("SEATS_INCOMPLETE", "All 4 seats must be filled.");
+      throw new GameError("SEATS_INCOMPLETE", "Faltan jugadores en los 4 asientos.");
     }
     const allConnected = room.seats.every((id) => id !== null && room.players.get(id)?.connected);
     if (!allConnected) {
-      throw new GameError("PLAYERS_DISCONNECTED", "All 4 seated players must be connected.");
+      throw new GameError("PLAYERS_DISCONNECTED", "Los 4 jugadores sentados deben estar conectados.");
     }
     room.game = startMatch();
     room.status = "playing";
+    this.syncTurnClock(room);
   }
 
   mus(room: Room, playerId: string, mus: boolean): void {
     const { game, seat } = this.requireSeatedGame(room, playerId);
     applyMus(game, seat, mus);
     this.syncStatus(room);
+    this.syncTurnClock(room);
     this.touch(room);
   }
 
   discard(room: Room, playerId: string, cardIndices: number[]): void {
     const { game, seat } = this.requireSeatedGame(room, playerId);
     applyDiscard(game, seat, cardIndices);
+    this.syncTurnClock(room);
     this.touch(room);
   }
 
@@ -200,13 +257,19 @@ export class RoomManager {
     const { game, seat } = this.requireSeatedGame(room, playerId);
     applyBet(game, seat, { type: action.action, amount: action.amount });
     this.syncStatus(room);
+    this.syncTurnClock(room);
     this.touch(room);
   }
 
-  nextRound(room: Room, playerId: string): void {
+  nextRound(room: Room, playerId: string, roundNumber?: number): void {
     const { game } = this.requireSeatedGame(room, playerId);
+    if (isDuplicateNextRound(game, roundNumber)) {
+      this.touch(room);
+      return;
+    }
     applyNextRound(game);
     room.status = "playing";
+    this.syncTurnClock(room);
     this.touch(room);
   }
 
@@ -215,6 +278,23 @@ export class RoomManager {
     player.video = Boolean(video);
     player.audio = Boolean(audio);
     this.touch(room);
+  }
+
+  tick(room?: Room): boolean {
+    const targets = room ? [room] : [...this.rooms.values()];
+    let changed = false;
+    for (const current of targets) {
+      const before = presenceKey(current);
+      this.refreshPresence(current);
+      if (presenceKey(current) !== before) changed = true;
+      if (current.turnTimeoutAt !== null && this.now() >= current.turnTimeoutAt && current.timeoutSeat !== null) {
+        this.autoAct(current, current.timeoutSeat);
+        this.syncStatus(current);
+        this.syncTurnClock(current);
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   clientState(room: Room, playerId: string): ClientRoomState {
@@ -244,6 +324,8 @@ export class RoomManager {
       },
       roundSummary: game?.roundSummary ?? null,
       winnerTeam: game?.winnerTeam ?? null,
+      roundNumber: game?.roundNumber ?? 0,
+      turnTimeoutAt: room.turnTimeoutAt,
     };
   }
 
@@ -254,6 +336,73 @@ export class RoomManager {
         this.rooms.delete(code);
       }
     }
+  }
+
+  private autoSeat(room: Room, player: RoomPlayer): void {
+    if (room.status !== "lobby" || player.seat !== null) return;
+    const free = room.seats.findIndex((id) => id === null);
+    if (free < 0) return;
+    this.pickSeat(room, player.playerId, free as Seat);
+  }
+
+  private markPresent(player: RoomPlayer): void {
+    player.connected = true;
+    player.lastSeen = this.now();
+    player.transportDroppedAt = undefined;
+  }
+
+  private autoAct(room: Room, seat: Seat): void {
+    const game = room.game;
+    if (!game) return;
+    if (game.phase === "mus" && game.turnSeat === seat) {
+      applyMus(game, seat, false);
+      return;
+    }
+    if (game.phase === "discard" && !game.discarded[seat]) {
+      applySkipDiscard(game, seat);
+      return;
+    }
+    if (game.turnSeat !== seat) return;
+    const legal = gameLegalActions(game, seat);
+    if (legal.includes("paso")) {
+      applyBet(game, seat, { type: "paso" });
+      return;
+    }
+    if (legal.includes("no_quiero")) {
+      applyBet(game, seat, { type: "no_quiero" });
+    }
+  }
+
+  private syncTurnClock(room: Room): void {
+    const seat = this.pendingActor(room);
+    if (seat === null || this.seatIsConnected(room, seat)) {
+      room.turnTimeoutAt = null;
+      room.timeoutSeat = null;
+      room.timeoutKey = null;
+      return;
+    }
+    const key = `${room.game?.phase ?? ""}:${seat}:${room.game?.turnSeat ?? ""}`;
+    if (room.timeoutSeat === seat && room.timeoutKey === key && room.turnTimeoutAt !== null) return;
+    room.timeoutSeat = seat;
+    room.timeoutKey = key;
+    room.turnTimeoutAt = this.now() + TURN_TIMEOUT_MS;
+  }
+
+  private pendingActor(room: Room): Seat | null {
+    const game = room.game;
+    if (!game || room.status === "lobby") return null;
+    if (game.turnSeat !== null) return game.turnSeat;
+    if (game.phase !== "discard") return null;
+    for (const seat of [0, 1, 2, 3] as Seat[]) {
+      if (!game.discarded[seat] && !this.seatIsConnected(room, seat)) return seat;
+    }
+    return null;
+  }
+
+  private seatIsConnected(room: Room, seat: Seat): boolean {
+    const playerId = room.seats[seat];
+    if (!playerId) return false;
+    return room.players.get(playerId)?.connected === true;
   }
 
   private legalActions(room: Room, player: RoomPlayer): string[] {
@@ -271,7 +420,7 @@ export class RoomManager {
   private requireRoom(roomCode: string): Room {
     const room = this.getRoom(roomCode);
     if (!room) {
-      throw new GameError("ROOM_NOT_FOUND", "Room not found.");
+      throw new GameError("ROOM_NOT_FOUND", "No se encuentra la sala.");
     }
     return room;
   }
@@ -279,7 +428,7 @@ export class RoomManager {
   private requirePlayer(room: Room, playerId: string): RoomPlayer {
     const player = room.players.get(playerId);
     if (!player) {
-      throw new GameError("PLAYER_NOT_FOUND", "Player not found.");
+      throw new GameError("PLAYER_NOT_FOUND", "No se encuentra el jugador.");
     }
     return player;
   }
@@ -288,10 +437,10 @@ export class RoomManager {
     this.requireRoom(room.roomCode);
     const player = this.requirePlayer(room, playerId);
     if (room.status === "lobby" || !room.game) {
-      throw new GameError("INVALID_PHASE", "The match has not started.");
+      throw new GameError("INVALID_PHASE", "La partida aún no ha empezado.");
     }
     if (player.seat === null) {
-      throw new GameError("NOT_SEATED", "You must sit down first.");
+      throw new GameError("NOT_SEATED", "Primero tienes que sentarte.");
     }
     return { game: room.game, seat: player.seat };
   }
@@ -336,6 +485,10 @@ function seatPlayer(room: Room, playerId: string | null, seat: Seat): SeatPlayer
   };
   if (lastCall) view.lastCall = lastCall;
   return view;
+}
+
+function presenceKey(room: Room): string {
+  return [...room.players.values()].map((player) => `${player.playerId}:${player.connected ? 1 : 0}`).join("|");
 }
 
 export function handOf(room: Room, seat: Seat): Card[] {

@@ -28,9 +28,7 @@ export function attachSocket(ws: WebSocket, rooms: RoomManager): void {
     if (!session) return;
     if (sockets.get(session.playerId) === ws) {
       sockets.delete(session.playerId);
-      rooms.disconnect(session.roomCode, session.playerId);
-      const room = rooms.rooms.get(session.roomCode);
-      if (room) broadcastState(room, rooms);
+      rooms.noteTransportDrop(session.roomCode, session.playerId);
     }
   });
 }
@@ -43,12 +41,13 @@ function handleEvent(ws: WebSocket, rooms: RoomManager, event: ClientEvent): voi
 
   const session = sessions.get(ws);
   if (!session) {
-    throw new GameError("NOT_JOINED", "Join a room first.");
+    throw new GameError("NOT_JOINED", "Primero entra en una sala.");
   }
   const room = rooms.getRoom(session.roomCode);
   if (!room) {
-    throw new GameError("ROOM_NOT_FOUND", "Room not found.");
+    throw new GameError("ROOM_NOT_FOUND", "No se encuentra la sala.");
   }
+  rooms.markSocketLive(room, session.playerId);
 
   switch (event.type) {
     case "pick_seat":
@@ -72,7 +71,7 @@ function handleEvent(ws: WebSocket, rooms: RoomManager, event: ClientEvent): voi
       broadcastState(room, rooms);
       return;
     case "next_round":
-      rooms.nextRound(room, session.playerId);
+      rooms.nextRound(room, session.playerId, event.roundNumber);
       broadcastState(room, rooms);
       return;
     case "rtc:signal":
@@ -83,7 +82,7 @@ function handleEvent(ws: WebSocket, rooms: RoomManager, event: ClientEvent): voi
       broadcastState(room, rooms);
       return;
     default:
-      throw new GameError("UNKNOWN_EVENT", "Unknown event.");
+      throw new GameError("UNKNOWN_EVENT", "Evento desconocido.");
   }
 }
 
@@ -100,6 +99,7 @@ function joinRoom(
   }
 
   const { room, player } = rooms.join(roomCode, name, sessionToken);
+  rooms.markSocketLive(room, player.playerId);
   sessions.set(ws, { roomCode: room.roomCode, playerId: player.playerId });
   sockets.set(player.playerId, ws);
 
@@ -114,11 +114,11 @@ function joinRoom(
 
 function relaySignal(room: Room, fromPlayerId: string, toPlayerId: string, payload: unknown): void {
   if (!room.players.has(fromPlayerId) || !room.players.has(toPlayerId)) {
-    throw new GameError("PLAYER_NOT_FOUND", "Signal target is not in this room.");
+    throw new GameError("PLAYER_NOT_FOUND", "Ese jugador no está en la sala.");
   }
   const target = sockets.get(toPlayerId);
   if (!target || target.readyState !== target.OPEN) {
-    throw new GameError("PLAYER_OFFLINE", "Signal target is not connected.");
+    throw new GameError("PLAYER_OFFLINE", "Ese jugador no está conectado.");
   }
   send(target, { type: "rtc:signal", fromPlayerId, payload });
 }
@@ -136,10 +136,10 @@ function parseEvent(raw: string): ClientEvent {
   try {
     data = JSON.parse(raw);
   } catch {
-    throw new GameError("BAD_JSON", "Message must be JSON.");
+    throw new GameError("BAD_JSON", "El mensaje debe ser JSON.");
   }
   if (!data || typeof data !== "object" || !("type" in data) || typeof data.type !== "string") {
-    throw new GameError("BAD_EVENT", "Message must include a type.");
+    throw new GameError("BAD_EVENT", "El mensaje debe incluir un tipo.");
   }
   return normalizeClientEvent(data as Record<string, unknown>);
 }
@@ -171,7 +171,7 @@ function normalizeClientEvent(data: Record<string, unknown>): ClientEvent {
     case "bet_action": {
       const action = data.action;
       if (typeof action !== "string" || !BET_ACTIONS.includes(action as BetActionType)) {
-        throw new GameError("INVALID_ACTION", "Unknown bet action.");
+        throw new GameError("INVALID_ACTION", "Esa jugada no es válida.");
       }
       const event: ClientEvent = { type: "bet_action", action: action as BetActionType };
       if (typeof data.amount === "number") {
@@ -179,14 +179,17 @@ function normalizeClientEvent(data: Record<string, unknown>): ClientEvent {
       }
       return event;
     }
-    case "next_round":
-      return { type: "next_round" };
+    case "next_round": {
+      const event: ClientEvent = { type: "next_round" };
+      if (typeof data.roundNumber === "number") event.roundNumber = data.roundNumber;
+      return event;
+    }
     case "rtc:signal":
       return { type: "rtc:signal", toPlayerId: String(data.toPlayerId ?? ""), payload: data.payload };
     case "rtc:media_state":
       return { type: "rtc:media_state", video: Boolean(data.video), audio: Boolean(data.audio) };
     default:
-      throw new GameError("UNKNOWN_EVENT", "Unknown event.");
+      throw new GameError("UNKNOWN_EVENT", "Evento desconocido.");
   }
 }
 
@@ -199,5 +202,5 @@ function sendError(ws: WebSocket, error: unknown): void {
     send(ws, { type: "error", code: error.code, message: error.message });
     return;
   }
-  send(ws, { type: "error", code: "INTERNAL", message: "Unexpected server error." });
+  send(ws, { type: "error", code: "INTERNAL", message: "Error inesperado del servidor." });
 }

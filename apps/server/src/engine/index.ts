@@ -31,6 +31,8 @@ export {
   applyDiscard,
   applyMus,
   applyNextRound,
+  applySkipDiscard,
+  isDuplicateNextRound,
   currentBetState,
   legalActions,
   scoresOf,
