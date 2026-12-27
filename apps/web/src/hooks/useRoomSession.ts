@@ -10,12 +10,13 @@ import type {
 import { connectGameSocket, type GameSocket } from "../ws.js";
 import { loadSession, saveSession } from "../lib/storage.js";
 
+export type SignalListener = (signal: RtcSignalRelayPayload) => void;
+
 export type RoomSession = {
   state: ClientRoomState | null;
   connected: boolean;
   joined: boolean;
   error: { code: string; message: string } | null;
-  incomingSignal: RtcSignalRelayPayload | null;
   send: (event: ClientEvent) => void;
   pickSeat: (seat: Seat) => void;
   start: () => void;
@@ -25,6 +26,7 @@ export type RoomSession = {
   nextRound: () => void;
   sendMedia: (video: boolean, audio: boolean) => void;
   sendSignal: (toPlayerId: string, payload: unknown) => void;
+  subscribeSignal: (listener: SignalListener) => () => void;
   clearError: () => void;
 };
 
@@ -33,9 +35,9 @@ export function useRoomSession(roomCode: string, name: string | null): RoomSessi
   const [connected, setConnected] = useState(false);
   const [joined, setJoined] = useState(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
-  const [incomingSignal, setIncomingSignal] = useState<RtcSignalRelayPayload | null>(null);
-  const signalSeq = useRef(0);
   const socketRef = useRef<GameSocket | null>(null);
+  const signalListener = useRef<SignalListener | null>(null);
+  const pendingSignals = useRef<RtcSignalRelayPayload[]>([]);
   const nameRef = useRef(name);
   nameRef.current = name;
 
@@ -52,6 +54,16 @@ export function useRoomSession(roomCode: string, name: string | null): RoomSessi
     (toPlayerId: string, payload: unknown) => send({ type: "rtc:signal", toPlayerId, payload }),
     [send],
   );
+
+  const subscribeSignal = useCallback((listener: SignalListener) => {
+    signalListener.current = listener;
+    const queued = pendingSignals.current;
+    pendingSignals.current = [];
+    for (const signal of queued) listener(signal);
+    return () => {
+      if (signalListener.current === listener) signalListener.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!name) return;
@@ -86,11 +98,12 @@ export function useRoomSession(roomCode: string, name: string | null): RoomSessi
           return;
         }
         if (event.type === "rtc:signal") {
-          signalSeq.current += 1;
-          setIncomingSignal({
-            fromPlayerId: event.fromPlayerId,
-            payload: { seq: signalSeq.current, body: event.payload },
-          });
+          const signal = { fromPlayerId: event.fromPlayerId, payload: event.payload };
+          if (signalListener.current) {
+            signalListener.current(signal);
+          } else {
+            pendingSignals.current.push(signal);
+          }
           return;
         }
         if (event.type === "error") {
@@ -111,7 +124,6 @@ export function useRoomSession(roomCode: string, name: string | null): RoomSessi
     connected,
     joined,
     error,
-    incomingSignal,
     send,
     pickSeat: (seat) => send({ type: "pick_seat", seat }),
     start: () => send({ type: "start" }),
@@ -122,6 +134,7 @@ export function useRoomSession(roomCode: string, name: string | null): RoomSessi
     nextRound: () => send({ type: "next_round" }),
     sendMedia,
     sendSignal,
+    subscribeSignal,
     clearError: () => setError(null),
   };
 }

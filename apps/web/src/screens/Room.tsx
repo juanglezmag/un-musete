@@ -88,7 +88,7 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
     peers,
     localStream: media.stream,
     sendSignal: session.sendSignal,
-    incoming: session.incomingSignal,
+    subscribeSignal: session.subscribeSignal,
   });
 
   const submitName = (event: FormEvent) => {

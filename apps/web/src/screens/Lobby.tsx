@@ -102,6 +102,11 @@ export function Lobby({
           </button>
         </div>
         {mediaError ? <p className="form-error">{mediaError}</p> : null}
+        {!localStream ? (
+          <button className="btn btn-ghost" type="button" onClick={onToggleVideo}>
+            Activar cámara
+          </button>
+        ) : null}
       </section>
 
       <div className="seat-heading">

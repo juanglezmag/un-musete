@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RtcSignalRelayPayload, SeatPlayer } from "@mus/shared";
+import type { SignalListener } from "./useRoomSession.js";
 
 type SignalBody =
   | { kind: "offer"; sdp: RTCSessionDescriptionInit }
@@ -25,25 +26,23 @@ function isSignalBody(value: unknown): value is SignalBody {
   return kind === "offer" || kind === "answer" || kind === "ice";
 }
 
-function unwrapSignal(payload: unknown): unknown {
-  if (payload && typeof payload === "object" && "body" in payload) {
-    return (payload as { body: unknown }).body;
-  }
-  return payload;
-}
-
 export function usePeerMesh(options: {
   myPlayerId: string | null;
   peers: SeatPlayer[];
   localStream: MediaStream | null;
   sendSignal: (toPlayerId: string, payload: unknown) => void;
-  incoming: RtcSignalRelayPayload | null;
+  subscribeSignal: (listener: SignalListener) => () => void;
 }): Record<string, MediaStream> {
-  const { myPlayerId, peers, localStream, sendSignal, incoming } = options;
+  const { myPlayerId, peers, localStream, sendSignal, subscribeSignal } = options;
   const pcs = useRef(new Map<string, RTCPeerConnection>());
   const makingOffer = useRef(new Set<string>());
   const sendRef = useRef(sendSignal);
   sendRef.current = sendSignal;
+  const myIdRef = useRef(myPlayerId);
+  myIdRef.current = myPlayerId;
+  const localStreamRef = useRef(localStream);
+  localStreamRef.current = localStream;
+  const pendingSignals = useRef<RtcSignalRelayPayload[]>([]);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
   const peerKey = peers
     .map((peer) => peer.playerId)
@@ -69,7 +68,8 @@ export function usePeerMesh(options: {
     };
 
     pc.onnegotiationneeded = async () => {
-      if (!myPlayerId || myPlayerId > peerId) return;
+      const localId = myIdRef.current;
+      if (!localId || localId > peerId) return;
       try {
         makingOffer.current.add(peerId);
         const offer = await pc.createOffer();
@@ -84,9 +84,10 @@ export function usePeerMesh(options: {
       }
     };
 
-    if (localStream) {
-      for (const track of localStream.getTracks()) {
-        pc.addTrack(track, localStream);
+    const stream = localStreamRef.current;
+    if (stream) {
+      for (const track of stream.getTracks()) {
+        pc.addTrack(track, stream);
       }
     } else {
       pc.addTransceiver("audio", { direction: "recvonly" });
@@ -95,6 +96,52 @@ export function usePeerMesh(options: {
 
     return pc;
   };
+
+  const handleSignal = (incoming: RtcSignalRelayPayload) => {
+    const localId = myIdRef.current;
+    if (!localId) {
+      pendingSignals.current.push(incoming);
+      return;
+    }
+    const peerId = incoming.fromPlayerId;
+    if (!isSignalBody(incoming.payload)) return;
+    const pc = ensurePc(peerId);
+    const payload = incoming.payload;
+
+    void (async () => {
+      try {
+        if (payload.kind === "offer") {
+          const polite = localId > peerId;
+          const collision = makingOffer.current.has(peerId) || pc.signalingState !== "stable";
+          if (collision && !polite) return;
+          if (collision && polite) {
+            await pc.setLocalDescription({ type: "rollback" });
+          }
+          await pc.setRemoteDescription(payload.sdp);
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          if (pc.localDescription) {
+            sendRef.current(peerId, { kind: "answer", sdp: pc.localDescription });
+          }
+          return;
+        }
+        if (payload.kind === "answer") {
+          if (pc.signalingState === "have-local-offer") {
+            await pc.setRemoteDescription(payload.sdp);
+          }
+          return;
+        }
+        if (payload.kind === "ice" && payload.candidate) {
+          await pc.addIceCandidate(payload.candidate);
+        }
+      } catch {
+        // Stale ICE/SDP from a reconnect is safe to ignore.
+      }
+    })();
+  };
+
+  const handleSignalRef = useRef(handleSignal);
+  handleSignalRef.current = handleSignal;
 
   useEffect(() => {
     if (!myPlayerId) return;
@@ -133,44 +180,17 @@ export function usePeerMesh(options: {
   }, [localStream]);
 
   useEffect(() => {
-    if (!incoming || !myPlayerId) return;
-    const peerId = incoming.fromPlayerId;
-    const body = unwrapSignal(incoming.payload);
-    if (!isSignalBody(body)) return;
-    const pc = ensurePc(peerId);
-    const payload = body;
+    return subscribeSignal((signal) => {
+      handleSignalRef.current(signal);
+    });
+  }, [subscribeSignal]);
 
-    void (async () => {
-      try {
-        if (payload.kind === "offer") {
-          const polite = myPlayerId > peerId;
-          const collision = makingOffer.current.has(peerId) || pc.signalingState !== "stable";
-          if (collision && !polite) return;
-          if (collision && polite) {
-            await pc.setLocalDescription({ type: "rollback" });
-          }
-          await pc.setRemoteDescription(payload.sdp);
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          if (pc.localDescription) {
-            sendRef.current(peerId, { kind: "answer", sdp: pc.localDescription });
-          }
-          return;
-        }
-        if (payload.kind === "answer") {
-          if (pc.signalingState === "have-local-offer") {
-            await pc.setRemoteDescription(payload.sdp);
-          }
-          return;
-        }
-        if (payload.kind === "ice" && payload.candidate) {
-          await pc.addIceCandidate(payload.candidate);
-        }
-      } catch {
-        // Stale ICE/SDP from a reconnect is safe to ignore.
-      }
-    })();
-  }, [incoming, myPlayerId]);
+  useEffect(() => {
+    if (!myPlayerId) return;
+    const queued = pendingSignals.current;
+    pendingSignals.current = [];
+    for (const signal of queued) handleSignalRef.current(signal);
+  }, [myPlayerId]);
 
   useEffect(() => {
     return () => {
