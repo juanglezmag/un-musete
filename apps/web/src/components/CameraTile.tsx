@@ -39,11 +39,12 @@ export function CameraTile({
       <div className="camera-badges">
         {mano ? <span className="badge badge-mano">Mano</span> : null}
         {partner ? <span className="badge badge-partner">Tu pareja</span> : null}
-        {!player?.video && player ? <span className="badge badge-nocam">Sin cám</span> : null}
+        {!compact && player && !player.video ? <span className="badge badge-nocam">Sin cám</span> : null}
         {player && !player.connected ? <span className="badge badge-reconnect">Reconectando…</span> : null}
         {timeoutSeconds !== null ? (
           <span className="badge badge-timeout">Auto-paso en {timeoutSeconds}s</span>
         ) : null}
+        {compact && call ? <span className="chip-call">{call}</span> : null}
       </div>
 
       {showVideo ? (
@@ -53,7 +54,7 @@ export function CameraTile({
       )}
 
       <div className="camera-meta">
-        {call ? <span className="chip-call">{call}</span> : null}
+        {!compact && call ? <span className="chip-call">{call}</span> : null}
         <strong>{player?.name ?? emptyLabel}</strong>
       </div>
     </div>

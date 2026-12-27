@@ -521,11 +521,6 @@ input {
   top: 50px;
 }
 
-.camera-tile.is-compact .camera-meta {
-  top: auto;
-  bottom: 4px;
-}
-
 .camera-meta strong {
   font-size: 0.78rem;
 }
@@ -549,16 +544,51 @@ input {
 
 .camera-tile.is-compact {
   height: 64px;
+  padding: 3px;
+  justify-content: space-between;
+  gap: 1px;
+}
+
+.camera-tile.is-compact .camera-badges {
+  position: static;
+  width: 100%;
+  gap: 2px;
+}
+
+.camera-tile.is-compact .badge,
+.camera-tile.is-compact .chip-call {
+  padding: 0 4px;
+  font-size: 0.5rem;
+  letter-spacing: 0.04em;
+  line-height: 1.35;
+}
+
+.camera-tile.is-compact video {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+
+.camera-tile.is-compact .camera-meta {
+  position: static;
+  width: 100%;
 }
 
 .camera-tile.is-compact .camera-meta strong {
-  font-size: 0.68rem;
+  display: block;
+  overflow: hidden;
+  font-size: 0.62rem;
+  line-height: 1.2;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .camera-tile.is-compact .avatar {
-  width: 28px;
-  height: 28px;
-  font-size: 0.85rem;
+  width: 22px;
+  height: 22px;
+  font-size: 0.72rem;
+  flex-shrink: 0;
 }
 
 .pip-toggles {
