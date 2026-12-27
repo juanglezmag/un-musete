@@ -16,6 +16,7 @@ export type {
   RoundSummary,
   Scores,
   ClientRoomState,
+  RtcIceServersResponse,
   CreateRoomResponse,
   RoomInfoResponse,
   HealthResponse,

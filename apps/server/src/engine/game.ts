@@ -71,6 +71,9 @@ export type GameState = {
   lastCalls: [string | undefined, string | undefined, string | undefined, string | undefined];
   roundNumber: number;
   refusedSeats: Seat[];
+  readyForNext: Seat[];
+  scoreBefore: [number, number];
+  juegoWinnerThisHand: Team | null;
   rng: () => number;
 };
 
@@ -102,6 +105,8 @@ export function startMatchWithHands(
   state.deck = (options.deck ?? []).slice();
   if (options.piedras) state.piedras = [...options.piedras];
   if (options.juegos) state.juegos = [...options.juegos];
+  state.scoreBefore = [...state.piedras];
+  state.juegoWinnerThisHand = null;
   beginMus(state);
   return state;
 }
@@ -299,6 +304,9 @@ function blankState(rng: () => number, manoSeat: Seat): GameState {
     lastCalls: [undefined, undefined, undefined, undefined],
     roundNumber: 1,
     refusedSeats: [],
+    readyForNext: [],
+    scoreBefore: [0, 0],
+    juegoWinnerThisHand: null,
     rng,
   };
 }
@@ -317,6 +325,9 @@ function dealNewHand(state: GameState): void {
   state.lanceRecords = {};
   state.acceptedBets = emptyAcceptedBets();
   state.lastCalls = [undefined, undefined, undefined, undefined];
+  state.readyForNext = [];
+  state.scoreBefore = [...state.piedras];
+  state.juegoWinnerThisHand = null;
 }
 
 function beginMus(state: GameState): void {
@@ -451,7 +462,7 @@ function applyEnvido(state: GameState, seat: Seat, amount?: number): void {
     state.pasoCount = 0;
     state.refusedSeats = [];
     state.lastCalls[seat] = `envido ${stake}`;
-    state.turnSeat = turnAfter(state, seat);
+    state.turnSeat = opposingResponder(state);
     return;
   }
 
@@ -469,7 +480,7 @@ function applyEnvido(state: GameState, seat: Seat, amount?: number): void {
   state.isOrdago = false;
   state.refusedSeats = [];
   state.lastCalls[seat] = `envido ${raise} más`;
-  state.turnSeat = turnAfter(state, seat);
+  state.turnSeat = opposingResponder(state);
 }
 
 function applyOrdago(state: GameState, seat: Seat): void {
@@ -488,7 +499,7 @@ function applyOrdago(state: GameState, seat: Seat): void {
   state.pasoCount = 0;
   state.refusedSeats = [];
   state.lastCalls[seat] = "órdago";
-  state.turnSeat = turnAfter(state, seat);
+  state.turnSeat = opposingResponder(state);
 }
 
 function applyQuiero(state: GameState, seat: Seat): void {
@@ -515,9 +526,9 @@ function applyNoQuiero(state: GameState, seat: Seat): void {
   }
   if (!state.refusedSeats.includes(seat)) state.refusedSeats.push(seat);
   state.lastCalls[seat] = "no quiero";
-  const partner = ((seat + 2) % 4) as Seat;
-  if (canOpenBet(state, partner) && !state.refusedSeats.includes(partner)) {
-    state.turnSeat = partner;
+  const nextResponder = opposingResponder(state);
+  if (nextResponder !== null) {
+    state.turnSeat = nextResponder;
     return;
   }
   const deje = state.previousAmount === 0 ? 1 : state.previousAmount;
@@ -639,8 +650,7 @@ function advanceAfterLance(state: GameState): void {
 }
 
 function enterScoring(state: GameState): void {
-  const summary = scoreRound(state);
-  state.roundSummary = summary;
+  state.roundSummary = scoreRound(state);
   state.phase = state.winnerTeam !== null ? "finished" : "scoring";
   state.lance = null;
   state.turnSeat = null;
@@ -670,6 +680,9 @@ function scoreRound(state: GameState): RoundSummary {
     juego: lastLance === "juego" ? last : null,
     punto: lastLance === "punto" ? last : null,
     revealedHands: revealHands(state),
+    scoreBefore: [...state.scoreBefore],
+    scoreAfter: [...state.piedras],
+    juegoWinner: state.juegoWinnerThisHand,
   };
 }
 
@@ -798,6 +811,7 @@ function checkJuegoWin(state: GameState): boolean {
 function awardJuego(state: GameState, team: Team): void {
   state.juegos[team] += 1;
   state.piedras = [0, 0];
+  state.juegoWinnerThisHand = team;
   if (state.juegos[team] >= TARGET_JUEGOS) {
     state.winnerTeam = team;
   }
@@ -812,6 +826,9 @@ function finishEarly(state: GameState): void {
     juego: state.lanceRecords.juego ? scoreLance(state, "juego") : null,
     punto: state.lanceRecords.punto ? scoreLance(state, "punto") : null,
     revealedHands: revealHands(state),
+    scoreBefore: [...state.scoreBefore],
+    scoreAfter: [...state.piedras],
+    juegoWinner: state.juegoWinnerThisHand,
   };
   state.phase = state.winnerTeam !== null ? "finished" : "scoring";
   state.lance = null;
@@ -830,6 +847,9 @@ function buildRoundSummary(state: GameState, ordagoWinner: Team): RoundSummary {
     punto: state.lanceRecords.punto || state.lance === "punto" ? lanceScore("punto") : null,
     revealedHands: revealHands(state),
     ordagoWinner,
+    scoreBefore: [...state.scoreBefore],
+    scoreAfter: [...state.piedras],
+    juegoWinner: state.juegoWinnerThisHand,
   };
 }
 
@@ -845,6 +865,9 @@ function partialSummary(
     juego: null,
     punto: null,
     revealedHands: revealHands(state),
+    scoreBefore: [...state.scoreBefore],
+    scoreAfter: [...state.piedras],
+    juegoWinner: state.juegoWinnerThisHand,
   };
 }
 
@@ -943,6 +966,22 @@ function turnFrom(state: GameState, start: Seat): Seat {
 
 function turnAfter(state: GameState, seat: Seat): Seat {
   return turnFrom(state, nextSeat(seat));
+}
+
+function opposingResponder(state: GameState): Seat | null {
+  if (state.proposingTeam === null) return null;
+  let seat = state.manoSeat;
+  for (let i = 0; i < 4; i++) {
+    if (
+      teamOf(seat) !== state.proposingTeam &&
+      canOpenBet(state, seat) &&
+      !state.refusedSeats.includes(seat)
+    ) {
+      return seat;
+    }
+    seat = nextSeat(seat);
+  }
+  return null;
 }
 
 function isBettingPhase(phase: GamePhase): boolean {

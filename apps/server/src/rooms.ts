@@ -160,6 +160,7 @@ export class RoomManager {
     player.connected = false;
     player.socketLive = false;
     player.transportDroppedAt = this.now() - DISCONNECT_GRACE_MS;
+    this.advanceIfReady(room);
     this.syncTurnClock(room);
     this.touch(room);
   }
@@ -262,14 +263,16 @@ export class RoomManager {
   }
 
   nextRound(room: Room, playerId: string, roundNumber?: number): void {
-    const { game } = this.requireSeatedGame(room, playerId);
+    const { game, seat } = this.requireSeatedGame(room, playerId);
     if (isDuplicateNextRound(game, roundNumber)) {
       this.touch(room);
       return;
     }
-    applyNextRound(game);
-    room.status = "playing";
-    this.syncTurnClock(room);
+    if (game.phase !== "scoring") {
+      applyNextRound(game);
+    }
+    if (!game.readyForNext.includes(seat)) game.readyForNext.push(seat);
+    this.advanceIfReady(room);
     this.touch(room);
   }
 
@@ -286,7 +289,10 @@ export class RoomManager {
     for (const current of targets) {
       const before = presenceKey(current);
       this.refreshPresence(current);
-      if (presenceKey(current) !== before) changed = true;
+      if (presenceKey(current) !== before) {
+        this.advanceIfReady(current);
+        changed = true;
+      }
       if (current.turnTimeoutAt !== null && this.now() >= current.turnTimeoutAt && current.timeoutSeat !== null) {
         this.autoAct(current, current.timeoutSeat);
         this.syncStatus(current);
@@ -326,6 +332,7 @@ export class RoomManager {
       winnerTeam: game?.winnerTeam ?? null,
       roundNumber: game?.roundNumber ?? 0,
       turnTimeoutAt: room.turnTimeoutAt,
+      readyForNext: game?.phase === "scoring" ? [...(game.readyForNext ?? [])] : [],
     };
   }
 
@@ -371,6 +378,21 @@ export class RoomManager {
     if (legal.includes("no_quiero")) {
       applyBet(game, seat, { type: "no_quiero" });
     }
+  }
+
+  private advanceIfReady(room: Room): void {
+    const game = room.game;
+    if (!game || game.phase !== "scoring" || game.winnerTeam !== null) return;
+    const waiting: Seat[] = [];
+    for (const seat of [0, 1, 2, 3] as Seat[]) {
+      const playerId = room.seats[seat];
+      const player = playerId ? room.players.get(playerId) : undefined;
+      if (player?.connected) waiting.push(seat);
+    }
+    if (waiting.length === 0 || waiting.some((seat) => !game.readyForNext.includes(seat))) return;
+    applyNextRound(game);
+    room.status = "playing";
+    this.syncTurnClock(room);
   }
 
   private syncTurnClock(room: Room): void {

@@ -43,6 +43,9 @@ export function deserializeRoom(stored: StoredRoom): Room {
           ...stored.game,
           roundNumber: stored.game.roundNumber ?? 1,
           refusedSeats: stored.game.refusedSeats ?? [],
+          readyForNext: stored.game.readyForNext ?? [],
+          scoreBefore: stored.game.scoreBefore ?? [0, 0],
+          juegoWinnerThisHand: stored.game.juegoWinnerThisHand ?? null,
           rng: defaultRng,
         }
       : null,

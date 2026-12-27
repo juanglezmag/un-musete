@@ -89,7 +89,7 @@ describe("v1.2 engine sync", () => {
     }
     expect(room.game!.phase).toBe("scoring");
     const finishedRound = room.game!.roundNumber;
-    rooms.nextRound(room, players[0]!.playerId, finishedRound);
+    for (const player of players) rooms.nextRound(room, player.playerId, finishedRound);
     expect(room.game!.roundNumber).toBe(finishedRound + 1);
     expect(room.game!.phase).toBe("mus");
     expect(() => rooms.nextRound(room, players[1]!.playerId, finishedRound)).not.toThrow();

@@ -43,10 +43,11 @@ describe("betting", () => {
     applyBet(state, 0, { type: "envido", amount: 2 });
     applyBet(state, 1, { type: "envido", amount: 2 });
     expect(state.betAmount).toBe(4);
-    applyBet(state, 2, { type: "no_quiero" });
     expect(state.turnSeat).toBe(0);
-    expect(state.piedras).toEqual([0, 0]);
     applyBet(state, 0, { type: "no_quiero" });
+    expect(state.turnSeat).toBe(2);
+    expect(state.piedras).toEqual([0, 0]);
+    applyBet(state, 2, { type: "no_quiero" });
     expect(state.piedras).toEqual([0, 2]);
     expect(state.lanceRecords.grande?.dejePaid).toBe(2);
   });
