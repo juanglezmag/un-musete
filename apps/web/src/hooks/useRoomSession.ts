@@ -23,7 +23,7 @@ export type RoomSession = {
   musDecision: (mus: boolean) => void;
   discard: (cardIndices: number[]) => void;
   bet: (action: BetActionType, amount?: number) => void;
-  nextRound: () => void;
+  nextRound: (roundNumber: number) => void;
   sendMedia: (video: boolean, audio: boolean) => void;
   sendSignal: (toPlayerId: string, payload: unknown) => void;
   subscribeSignal: (listener: SignalListener) => () => void;
@@ -41,6 +41,7 @@ export function useRoomSession(roomCode: string, name: string | null): RoomSessi
   const pendingSignals = useRef<RtcSignalRelayPayload[]>([]);
   const nameRef = useRef(name);
   nameRef.current = name;
+  const clearError = useCallback(() => setError(null), []);
 
   const deliverSignal = useCallback((signal: RtcSignalRelayPayload) => {
     if (signalListener.current) {
@@ -244,10 +245,10 @@ export function useRoomSession(roomCode: string, name: string | null): RoomSessi
     discard: (cardIndices) => send({ type: "discard", cardIndices }),
     bet: (action, amount) =>
       send(amount === undefined ? { type: "bet_action", action } : { type: "bet_action", action, amount }),
-    nextRound: () => send({ type: "next_round" }),
+    nextRound: (roundNumber) => send({ type: "next_round", roundNumber }),
     sendMedia,
     sendSignal,
     subscribeSignal,
-    clearError: () => setError(null),
+    clearError,
   };
 }

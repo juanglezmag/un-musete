@@ -26,8 +26,13 @@ export function App() {
   };
 
   const roomCode = roomCodeFromPath(path);
-  if (roomCode) {
-    return <Room roomCode={roomCode} onHome={() => go("/")} onEnterRoom={(code) => go(`/room/${code}`)} />;
-  }
-  return <Home onEnterRoom={(code) => go(`/room/${code}`)} />;
+  return (
+    <div className="app-shell">
+      {roomCode ? (
+        <Room roomCode={roomCode} onHome={() => go("/")} onEnterRoom={(code) => go(`/room/${code}`)} />
+      ) : (
+        <Home onEnterRoom={(code) => go(`/room/${code}`)} />
+      )}
+    </div>
+  );
 }

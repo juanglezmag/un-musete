@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { ClientRoomState, LanceScore, Team } from "@mus/shared";
 import { formatHand, formatHandBreakdown, formatLanceReason, teamName } from "../lib/format.js";
 
@@ -5,12 +6,25 @@ type ConteoProps = {
   state: ClientRoomState;
   onNext: () => void;
   onNewMatch: () => void;
+  nextLocked?: boolean;
 };
 
-export function Conteo({ state, onNext, onNewMatch }: ConteoProps) {
+export function Conteo({ state, onNext, onNewMatch, nextLocked = false }: ConteoProps) {
   const summary = state.roundSummary;
-  if (!summary) return null;
+  const [awaitingRound, setAwaitingRound] = useState<number | null>(null);
   const finished = state.winnerTeam !== null || state.phase === "finished" || state.status === "finished";
+
+  useEffect(() => {
+    if (awaitingRound !== null && state.roundNumber !== awaitingRound) {
+      setAwaitingRound(null);
+    }
+  }, [awaitingRound, state.roundNumber]);
+
+  useEffect(() => {
+    if (nextLocked) setAwaitingRound(null);
+  }, [nextLocked]);
+
+  if (!summary) return null;
   const last = summary.juego ?? summary.punto;
   const lastLabel = summary.juego ? "Juego" : "Punto";
 
@@ -44,7 +58,7 @@ export function Conteo({ state, onNext, onNewMatch }: ConteoProps) {
                   <span>
                     {player?.name ?? `Asiento ${seat}`} ({teamName((seat % 2) as Team)})
                   </span>
-                  <span className="mono">{formatHand(hand)}</span>
+                  <span className="revealed-hand">{formatHand(hand)}</span>
                 </div>
               );
             })}
@@ -65,14 +79,22 @@ export function Conteo({ state, onNext, onNewMatch }: ConteoProps) {
             Nueva partida
           </button>
         ) : (
-          <button
-            className="btn btn-gold"
-            type="button"
-            onClick={onNext}
-            disabled={!state.legalActions.includes("next_round")}
-          >
-            Siguiente mano
-          </button>
+          <>
+            <button
+              className="btn btn-gold"
+              type="button"
+              onClick={() => {
+                setAwaitingRound(state.roundNumber);
+                onNext();
+              }}
+              disabled={
+                !state.legalActions.includes("next_round") || awaitingRound === state.roundNumber
+              }
+            >
+              Siguiente mano
+            </button>
+            <p className="conteo-hint">Cualquier jugador puede pulsar para empezar la siguiente mano.</p>
+          </>
         )}
       </section>
     </div>

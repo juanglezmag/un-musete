@@ -19,7 +19,7 @@ export async function getRoom(roomCode: string): Promise<RoomInfoResponse> {
 export async function getHealth(): Promise<HealthResponse> {
   const response = await fetch("/health");
   if (!response.ok) {
-    throw new Error("Health check failed");
+    throw new Error("No se pudo comprobar el servidor.");
   }
   return (await response.json()) as HealthResponse;
 }

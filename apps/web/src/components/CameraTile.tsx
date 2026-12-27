@@ -10,6 +10,7 @@ type CameraTileProps = {
   compact?: boolean;
   emptyLabel?: string;
   muted?: boolean;
+  timeoutSeconds?: number | null;
 };
 
 export function CameraTile({
@@ -20,6 +21,7 @@ export function CameraTile({
   compact = false,
   emptyLabel = "Libre",
   muted = false,
+  timeoutSeconds = null,
 }: CameraTileProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const showVideo = Boolean(player?.video && stream);
@@ -39,6 +41,9 @@ export function CameraTile({
         {partner ? <span className="badge badge-partner">Tu pareja</span> : null}
         {!player?.video && player ? <span className="badge badge-nocam">Sin cám</span> : null}
         {player && !player.connected ? <span className="badge badge-reconnect">Reconectando…</span> : null}
+        {timeoutSeconds !== null ? (
+          <span className="badge badge-timeout">Auto-paso en {timeoutSeconds}s</span>
+        ) : null}
       </div>
 
       {showVideo ? (

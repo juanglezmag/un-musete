@@ -210,10 +210,12 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
           onBet={session.bet}
           onNext={session.nextRound}
           onNewMatch={() => void createFresh()}
+          nextLocked={Boolean(session.error)}
         />
       ) : (
         <Lobby
           state={session.state}
+          playerName={name ?? ""}
           localStream={media.stream}
           videoEnabled={media.videoEnabled}
           audioEnabled={media.audioEnabled}

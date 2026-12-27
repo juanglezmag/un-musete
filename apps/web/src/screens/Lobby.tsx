@@ -6,6 +6,7 @@ import { relativeSeats, seatTeamName } from "../lib/format.js";
 
 type LobbyProps = {
   state: ClientRoomState;
+  playerName: string;
   localStream: MediaStream | null;
   videoEnabled: boolean;
   audioEnabled: boolean;
@@ -18,6 +19,7 @@ type LobbyProps = {
 
 export function Lobby({
   state,
+  playerName,
   localStream,
   videoEnabled,
   audioEnabled,
@@ -33,7 +35,9 @@ export function Lobby({
   const canStart = state.legalActions.includes("start");
   const missing = 4 - seated;
   const layout = relativeSeats(state.mySeat);
-  const myName = state.seats.find((player) => player?.playerId === state.myPlayerId)?.name ?? "J";
+  const seatedName = state.seats.find((player) => player?.playerId === state.myPlayerId)?.name ?? "";
+  const displayName = (seatedName || playerName).trim();
+  const initial = displayName.slice(0, 1).toUpperCase();
 
   useEffect(() => {
     if (videoRef.current) {
@@ -81,7 +85,16 @@ export function Lobby({
           {videoEnabled && localStream ? (
             <video ref={videoRef} autoPlay playsInline muted />
           ) : (
-            <div className="avatar avatar-lg">{myName.slice(0, 1).toUpperCase()}</div>
+            initial ? (
+              <div className="avatar avatar-lg">{initial}</div>
+            ) : (
+              <div className="avatar avatar-lg avatar-silhouette" aria-hidden="true">
+                <svg viewBox="0 0 64 64">
+                  <circle cx="32" cy="22" r="12" />
+                  <path d="M10 56c2.8-13.2 12.2-20 22-20s19.2 6.8 22 20" />
+                </svg>
+              </div>
+            )
           )}
         </div>
         <p className="preview-caption">Cámara activa (opcional)</p>

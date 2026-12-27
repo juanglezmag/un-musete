@@ -1,11 +1,5 @@
 import type { Card } from "@mus/shared";
-
-const SUIT_ROW: Record<Card["suit"], number> = {
-  oros: 0,
-  copas: 1,
-  espadas: 2,
-  bastos: 3,
-};
+import { formatCardAria } from "../lib/format.js";
 
 type SpanishCardProps = {
   card?: Card;
@@ -16,23 +10,20 @@ type SpanishCardProps = {
 };
 
 export function SpanishCard({ card, back = false, selected = false, selectable = false, onClick }: SpanishCardProps) {
-  const col = back || !card ? 1 : card.rank - 1;
-  const row = back || !card ? 4 : SUIT_ROW[card.suit];
-  const label = back || !card ? "Carta boca abajo" : `${card.rank} de ${card.suit}`;
+  const faceDown = back || !card;
+  const src = faceDown ? "/cards/back.png" : `/cards/${card.suit}_${card.rank}.png`;
+  const label = faceDown ? "Carta boca abajo" : formatCardAria(card);
 
   return (
     <button
       type="button"
       className={`spanish-card${selected ? " is-selected" : ""}${selectable ? " is-selectable" : ""}`}
-      style={{
-        backgroundImage: "url('/cards/baraja_completa.png')",
-        backgroundSize: "1200% 500%",
-        backgroundPosition: `${(col / 11) * 100}% ${(row / 4) * 100}%`,
-      }}
       onClick={onClick}
       disabled={!selectable}
       aria-pressed={selectable ? selected : undefined}
       aria-label={label}
-    />
+    >
+      <img src={src} alt="" draggable={false} />
+    </button>
   );
 }

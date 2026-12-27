@@ -18,8 +18,9 @@ type MesaProps = {
   onMus: (mus: boolean) => void;
   onDiscard: (indices: number[]) => void;
   onBet: (action: BetActionType, amount?: number) => void;
-  onNext: () => void;
+  onNext: (roundNumber: number) => void;
   onNewMatch: () => void;
+  nextLocked?: boolean;
 };
 
 export function Mesa({
@@ -35,6 +36,7 @@ export function Mesa({
   onBet,
   onNext,
   onNewMatch,
+  nextLocked = false,
 }: MesaProps) {
   const [selected, setSelected] = useState<number[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -54,6 +56,7 @@ export function Mesa({
   const canEnvido = state.legalActions.includes("envido") && maxAmount >= minAmount;
   const facingBet = state.legalActions.includes("quiero") || state.legalActions.includes("no_quiero");
   const myTeam = state.mySeat === null ? 0 : ((state.mySeat % 2) as 0 | 1);
+  const timeoutSeconds = useTimeoutSeconds(state.turnTimeoutAt);
 
   const partner = playerAt(state, seats.partner);
   const left = playerAt(state, seats.left);
@@ -107,17 +110,20 @@ export function Mesa({
           player={left}
           stream={left ? remoteStreams[left.playerId] : null}
           mano={state.manoSeat === seats.left}
+          timeoutSeconds={timeoutFor(left, timeoutSeconds)}
         />
         <CameraTile
           player={partner}
           stream={partner ? remoteStreams[partner.playerId] : null}
           mano={state.manoSeat === seats.partner}
           partner
+          timeoutSeconds={timeoutFor(partner, timeoutSeconds)}
         />
         <CameraTile
           player={right}
           stream={right ? remoteStreams[right.playerId] : null}
           mano={state.manoSeat === seats.right}
+          timeoutSeconds={timeoutFor(right, timeoutSeconds)}
         />
         <div className="self-pip">
           <CameraTile
@@ -127,6 +133,7 @@ export function Mesa({
             compact
             muted
             emptyLabel="Tú"
+            timeoutSeconds={timeoutFor(me, timeoutSeconds)}
           />
           <div className="pip-toggles">
             <button type="button" onClick={onToggleVideo}>
@@ -180,7 +187,11 @@ export function Mesa({
               {facingBet && dejePoints > 0 ? ` · No quiero cede ${dejePoints}` : ""}
             </p>
           </div>
-          {myTurn ? <span className="badge badge-turn">Tu turno</span> : null}
+          {timeoutSeconds !== null ? (
+            <span className="badge badge-timeout">Auto-paso en {timeoutSeconds}s</span>
+          ) : myTurn ? (
+            <span className="badge badge-turn">Tu turno</span>
+          ) : null}
         </div>
       </section>
 
@@ -252,7 +263,7 @@ export function Mesa({
                 Envido {defaultAmount}
               </button>
               <button className="btn btn-ghost" type="button" onClick={openPicker}>
-                Elegir
+                Otro envite
               </button>
             </>
           ) : null}
@@ -277,11 +288,37 @@ export function Mesa({
         </div>
       </section>
 
-      {scoring ? <Conteo state={state} onNext={onNext} onNewMatch={onNewMatch} /> : null}
+      {scoring ? (
+        <Conteo
+          state={state}
+          onNext={() => onNext(state.roundNumber)}
+          onNewMatch={onNewMatch}
+          nextLocked={nextLocked}
+        />
+      ) : null}
     </main>
   );
 }
 
 function playerAt(state: ClientRoomState, seat: Seat): SeatPlayer | null {
   return state.seats[seat] ?? null;
+}
+
+function timeoutFor(player: SeatPlayer | null, timeoutSeconds: number | null): number | null {
+  if (timeoutSeconds === null || !player || player.connected) return null;
+  return timeoutSeconds;
+}
+
+function useTimeoutSeconds(turnTimeoutAt: number | null): number | null {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (turnTimeoutAt === null) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [turnTimeoutAt]);
+
+  if (turnTimeoutAt === null) return null;
+  return Math.max(0, Math.ceil((turnTimeoutAt - now) / 1000));
 }

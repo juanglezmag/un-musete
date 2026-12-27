@@ -1,11 +1,29 @@
 import type { Card, GamePhase, HandBreakdown, Lance, LanceScore, Seat, Team } from "@mus/shared";
 import { TEAM_NAMES, teamOfSeat } from "@mus/shared";
 
-const SUIT_LETTER: Record<Card["suit"], string> = {
-  oros: "O",
-  copas: "C",
-  espadas: "E",
-  bastos: "B",
+const RANK_NAME: Record<Card["rank"], string> = {
+  1: "As",
+  2: "2",
+  3: "3",
+  4: "4",
+  5: "5",
+  6: "6",
+  7: "7",
+  10: "Sota",
+  11: "Caballo",
+  12: "Rey",
+};
+
+const RANK_SHORT: Record<Card["rank"], string> = {
+  ...RANK_NAME,
+  11: "Cab.",
+};
+
+const SUIT_LABEL: Record<Card["suit"], string> = {
+  oros: "Oros",
+  copas: "Copas",
+  espadas: "Espadas",
+  bastos: "Bastos",
 };
 
 export const OPENING_PRESETS = [2, 4, 5, 10] as const;
@@ -41,7 +59,11 @@ export function lanceLabel(lance: Lance | GamePhase | null): string {
 }
 
 export function formatCard(card: Card): string {
-  return `${card.rank}${SUIT_LETTER[card.suit]}`;
+  return `${RANK_SHORT[card.rank]} ${SUIT_LABEL[card.suit]}`;
+}
+
+export function formatCardAria(card: Card): string {
+  return `${RANK_NAME[card.rank]} de ${SUIT_LABEL[card.suit]}`;
 }
 
 export function formatHand(hand: Card[] | null): string {
