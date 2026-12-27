@@ -6,7 +6,7 @@ import {
   applyNextRound,
   GameError,
 } from "../src/engine/index.js";
-import { allMus, cutMus, gameWithHands, hand, pasoUntilScoring } from "./helpers.js";
+import { allMus, c, cutMus, gameWithHands, hand, pasoUntilScoring } from "./helpers.js";
 
 describe("mus and discard", () => {
   it("enters discard only when all four say mus", () => {
@@ -55,6 +55,27 @@ describe("mus and discard", () => {
     expect(state.hands.every((cards) => cards.length === 4)).toBe(true);
     expect(state.phase).toBe("mus");
     expect(state.turnSeat).toBe(0);
+  });
+
+  it("deals the remaining deck from mano before reshuffling the discard", () => {
+    const state = gameWithHands(
+      [
+        hand([12, 11, 7, 6]),
+        hand([10, 5, 4, 1]),
+        hand([12, 7, 6, 5]),
+        hand([11, 10, 4, 2]),
+      ],
+      { manoSeat: 2, deck: [c(1, "bastos"), c(6, "bastos"), c(5, "bastos"), c(4, "bastos")] },
+    );
+    allMus(state);
+    for (const seat of [0, 1, 2, 3] as const) {
+      applyDiscard(state, seat, [0, 1]);
+    }
+    expect(state.hands[2]).toContainEqual(c(4, "bastos"));
+    expect(state.hands[3]).toContainEqual(c(5, "bastos"));
+    expect(state.hands[0]).toContainEqual(c(6, "bastos"));
+    expect(state.hands[1]).toContainEqual(c(1, "bastos"));
+    expect(state.hands.every((cards) => cards.length === 4)).toBe(true);
   });
 
   it("reshuffles the discard pile when the deck runs low", () => {

@@ -315,7 +315,8 @@ function dealNewHand(state: GameState): void {
   const deck = shuffledDeck(state.rng);
   state.hands = [[], [], [], []];
   for (let i = 0; i < HAND_SIZE; i++) {
-    for (const seat of [0, 1, 2, 3] as Seat[]) {
+    for (let step = 0; step < 4; step++) {
+      const seat = ((state.manoSeat + step) % 4) as Seat;
       state.hands[seat].push(deck.pop()!);
     }
   }
@@ -344,10 +345,12 @@ function finishDiscard(state: GameState): void {
   for (const seat of [0, 1, 2, 3] as Seat[]) {
     currentDiscards.push(...state.pendingDiscards[seat]);
   }
-  for (const seat of [0, 1, 2, 3] as Seat[]) {
-    const need = HAND_SIZE - state.hands[seat].length;
-    for (let i = 0; i < need; i++) {
-      state.hands[seat].push(drawCard(state, currentDiscards));
+  for (let i = 0; i < HAND_SIZE; i++) {
+    for (let step = 0; step < 4; step++) {
+      const seat = ((state.manoSeat + step) % 4) as Seat;
+      if (state.hands[seat].length < HAND_SIZE) {
+        state.hands[seat].push(drawCard(state, currentDiscards));
+      }
     }
   }
   state.discardPile.push(...currentDiscards);
