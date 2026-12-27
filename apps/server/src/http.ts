@@ -1,8 +1,18 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
+import { GameError } from "./engine/errors.js";
+import {
+  actOverHttp,
+  joinOverHttp,
+  memorySignals,
+  parseClientEvent,
+  stateOverHttp,
+} from "./httpGame.js";
 import type { RoomManager } from "./rooms.js";
 import { normalizeRoomCode } from "./rooms.js";
+
+const signals = memorySignals();
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -22,6 +32,22 @@ export function handleHttp(
   rooms: RoomManager,
   webDist: string | null,
 ): void {
+  void handleHttpAsync(req, res, rooms, webDist).catch((error: unknown) => {
+    if (res.headersSent) return;
+    if (error instanceof GameError) {
+      sendJson(res, statusFor(error.code), { code: error.code, message: error.message });
+      return;
+    }
+    sendJson(res, 500, { code: "INTERNAL", message: "Unexpected server error." });
+  });
+}
+
+async function handleHttpAsync(
+  req: IncomingMessage,
+  res: ServerResponse,
+  rooms: RoomManager,
+  webDist: string | null,
+): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost");
 
   if (req.method === "GET" && url.pathname === "/health") {
@@ -39,6 +65,52 @@ export function handleHttp(
   if (req.method === "GET" && roomMatch) {
     const roomCode = normalizeRoomCode(decodeURIComponent(roomMatch[1]!));
     sendJson(res, 200, rooms.roomInfo(roomCode));
+    return;
+  }
+
+  const joinMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)\/join$/);
+  if (req.method === "POST" && joinMatch) {
+    const body = await readJson(req);
+    const sessionToken = typeof body.sessionToken === "string" ? body.sessionToken : undefined;
+    const joined = joinOverHttp(
+      rooms,
+      decodeURIComponent(joinMatch[1]!),
+      String(body.name ?? ""),
+      sessionToken,
+    );
+    sendJson(res, 200, joined);
+    return;
+  }
+
+  const stateMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)\/state$/);
+  if (req.method === "GET" && stateMatch) {
+    const sessionToken = header(req, "x-mus-session");
+    if (!sessionToken) {
+      sendJson(res, 401, { code: "NOT_JOINED", message: "Join a room first." });
+      return;
+    }
+    const roomCode = decodeURIComponent(stateMatch[1]!);
+    const state = stateOverHttp(rooms, roomCode, sessionToken);
+    sendJson(res, 200, { state, signals: signals.take(normalizeRoomCode(roomCode), state.myPlayerId) });
+    return;
+  }
+
+  const actionMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)\/action$/);
+  if (req.method === "POST" && actionMatch) {
+    const body = await readJson(req);
+    const sessionToken = typeof body.sessionToken === "string" ? body.sessionToken : "";
+    if (!sessionToken) {
+      sendJson(res, 401, { code: "NOT_JOINED", message: "Join a room first." });
+      return;
+    }
+    const state = actOverHttp(
+      rooms,
+      signals,
+      decodeURIComponent(actionMatch[1]!),
+      sessionToken,
+      parseClientEvent(body.event),
+    );
+    sendJson(res, 200, { state });
     return;
   }
 
@@ -79,6 +151,41 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, webDist: string,
     return;
   }
   createReadStream(filePath).pipe(res);
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > 32_768) {
+      throw new GameError("BAD_JSON", "Request body is too large.");
+    }
+    chunks.push(buffer);
+  }
+  if (chunks.length === 0) return {};
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    if (!parsed || typeof parsed !== "object") {
+      throw new GameError("BAD_JSON", "Message must be JSON.");
+    }
+    return parsed as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof GameError) throw error;
+    throw new GameError("BAD_JSON", "Message must be JSON.");
+  }
+}
+
+function header(req: IncomingMessage, name: string): string {
+  const value = req.headers[name];
+  return typeof value === "string" ? value : "";
+}
+
+function statusFor(code: string): number {
+  if (code === "ROOM_NOT_FOUND" || code === "PLAYER_NOT_FOUND") return 404;
+  if (code === "NOT_JOINED") return 401;
+  return 400;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

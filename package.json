@@ -1,6 +1,7 @@
 {
   "name": "mus",
   "private": true,
+  "type": "module",
   "description": "Spanish Mus — authoritative server, frozen UI contract, and web tabletop",
   "engines": {
     "node": ">=20"
@@ -11,12 +12,17 @@
   ],
   "scripts": {
     "dev": "npm run build -w @mus/shared && concurrently -k -n shared,server,web \"npm run dev -w @mus/shared\" \"npm run dev -w @mus/server\" \"npm run dev -w @mus/web\"",
-    "build": "npm run build -w @mus/shared && npm run build -w @mus/server && npm run build -w @mus/web",
+    "build": "npm run build -w @mus/shared && npm run build -w @mus/server && npm run build -w @mus/web && node scripts/publish-static.mjs && node scripts/migrate.mjs",
     "typecheck": "npm run build -w @mus/shared && npm run typecheck -w @mus/server && npm run typecheck -w @mus/web",
     "test": "npm run build -w @mus/shared && npm run test -w @mus/server",
     "start": "npm run start -w @mus/server"
   },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.3.14",
+    "pg": "^8.16.3"
+  },
   "devDependencies": {
+    "@types/pg": "^8.15.6",
     "concurrently": "^9.2.1",
     "typescript": "^5.9.3"
   }

@@ -32,6 +32,7 @@ export type RoomPlayer = {
   connected: boolean;
   video: boolean;
   audio: boolean;
+  lastSeen?: number;
 };
 
 export type Room = {
@@ -106,6 +107,7 @@ export class RoomManager {
       const existing = [...room.players.values()].find((player) => player.sessionToken === sessionToken);
       if (existing) {
         existing.connected = true;
+        existing.lastSeen = this.now();
         return { room, player: existing, rejoined: true };
       }
     }
@@ -129,6 +131,7 @@ export class RoomManager {
       connected: true,
       video: false,
       audio: false,
+      lastSeen: this.now(),
     };
     room.players.set(player.playerId, player);
     return { room, player, rejoined: false };
