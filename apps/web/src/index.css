@@ -61,6 +61,29 @@ input {
   overflow: auto;
 }
 
+.home-screen {
+  padding-top: calc(56px + var(--safe-top));
+  gap: 28px;
+}
+
+.home-screen .display-title {
+  font-size: clamp(2.35rem, 11vw, 3.05rem);
+  letter-spacing: 0.01em;
+  line-height: 1;
+  text-align: center;
+}
+
+.home-screen .garbanzos {
+  width: 196px;
+  height: 196px;
+  margin: 4px 0 0;
+}
+
+.home-screen .panel {
+  margin-top: auto;
+  margin-bottom: 36px;
+}
+
 .filigree {
   pointer-events: none;
   position: absolute;
@@ -149,31 +172,20 @@ input {
 .garbanzos svg {
   width: 100%;
   height: 100%;
+  overflow: visible;
 }
 
-.garbanzos-ring {
-  fill: none;
-  stroke: rgba(214, 180, 106, 0.45);
-  stroke-dasharray: 3 4;
-}
-
-.garbanzo {
-  fill: #e4c98a;
-}
-
-.garbanzos-core {
-  fill: #1b4a41;
-  stroke: var(--gold);
-}
-
-.garbanzos-label {
-  fill: var(--ivory);
+.amarraco-label {
+  fill: #7e5b1b;
   font-family: "Fraunces", serif;
-  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }
 
-.garbanzos-sm .garbanzos-label {
-  font-size: 16px;
+.amarraco-label-shine {
+  fill: #fff4cc;
+  opacity: 0.38;
+  transform: translateY(-0.6px);
 }
 
 .panel {

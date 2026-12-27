@@ -45,7 +45,7 @@ export function Lobby({
     const url = `${window.location.origin}/room/${state.roomCode}`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: "Mus", text: `Únete a mi partida de Mus: ${state.roomCode}`, url });
+        await navigator.share({ title: "Un Musete", text: `Únete a mi partida de Un Musete: ${state.roomCode}`, url });
         setCopied(true);
       } else {
         await navigator.clipboard.writeText(url);

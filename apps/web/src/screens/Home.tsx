@@ -59,14 +59,12 @@ export function Home({ onEnterRoom }: HomeProps) {
   return (
     <main className="screen home-screen">
       <Filigree />
-      <p className="eyebrow">Partida rápida con cámara</p>
-      <h1 className="display-title">Mus</h1>
-      <p className="subtitle">8 reyes · 40 piedras · 3 juegos = 1 vaca</p>
+      <h1 className="display-title">Un Musete</h1>
       <Garbanzos />
 
       <form className="panel dashed" onSubmit={joinOpen ? join : create}>
         <label className="field-label" htmlFor="player-name">
-          Tu nombre en la mesa
+          Tu nombre
         </label>
         <input
           id="player-name"
@@ -102,17 +100,15 @@ export function Home({ onEnterRoom }: HomeProps) {
         ) : (
           <>
             <button className="btn btn-gold" type="submit" disabled={busy}>
-              {busy ? "Creando partida…" : "Crear partida y sacar enlace"}
+              {busy ? "Creando partida…" : "Crear partida"}
             </button>
             <button className="btn btn-ghost" type="button" onClick={() => setJoinOpen(true)}>
-              Entrar con código de sala
+              Entrar con código
             </button>
           </>
         )}
         {error ? <p className="form-error">{error}</p> : null}
       </form>
-
-      <p className="footer-note">Sin cuentas ni registro · Comparte el link por WhatsApp</p>
     </main>
   );
 }

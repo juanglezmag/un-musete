@@ -146,7 +146,7 @@ export function Mesa({
             <p className="score-num">{state.scores.piedras[0]}</p>
             <p className="score-games">Juegos {state.scores.juegos[0]}/3</p>
           </div>
-          <Garbanzos size="sm" label="5" />
+          <Garbanzos size="sm" />
           <div className="score-right">
             <p className="eyebrow">{myTeam === 1 ? "Copas · tú" : "Copas"}</p>
             <p className="score-num">{state.scores.piedras[1]}</p>
