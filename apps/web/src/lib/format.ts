@@ -1,0 +1,84 @@
+import type { Card, GamePhase, Lance, Seat, Team } from "@mus/shared";
+import { TEAM_NAMES, teamOfSeat } from "@mus/shared";
+
+const SUIT_LETTER: Record<Card["suit"], string> = {
+  oros: "O",
+  copas: "C",
+  espadas: "E",
+  bastos: "B",
+};
+
+export function teamName(team: Team): string {
+  return TEAM_NAMES[team];
+}
+
+export function seatTeamName(seat: Seat): string {
+  return TEAM_NAMES[teamOfSeat(seat)];
+}
+
+export function lanceLabel(lance: Lance | GamePhase | null): string {
+  switch (lance) {
+    case "grande":
+      return "Grande";
+    case "chica":
+      return "Chica";
+    case "pares":
+      return "Pares";
+    case "juego":
+      return "Juego";
+    case "punto":
+      return "Punto";
+    case "mus":
+      return "Mus";
+    case "discard":
+      return "Descarte";
+    default:
+      return "Mesa";
+  }
+}
+
+export function formatCard(card: Card): string {
+  return `${card.rank}${SUIT_LETTER[card.suit]}`;
+}
+
+export function formatHand(hand: Card[] | null): string {
+  if (!hand || hand.length === 0) return "—";
+  return hand.map(formatCard).join(" · ");
+}
+
+export function formatCall(call: string | undefined): string | null {
+  if (!call) return null;
+  if (call === "mus") return "Mus";
+  if (call === "no mus") return "Corto";
+  if (call === "paso") return "Paso";
+  if (call === "quiero") return "Quiero";
+  if (call === "no quiero") return "No quiero";
+  if (call === "órdago") return "Órdago";
+  const envido = call.match(/^envido (\d+)( más)?$/);
+  if (envido) return envido[2] ? `Envido +${envido[1]}` : `Envido ${envido[1]}`;
+  const discard = call.match(/^descartes (\d+)$/);
+  if (discard) return `Descartes ${discard[1]}`;
+  return call;
+}
+
+export function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0]!.slice(0, 1).toUpperCase();
+  return `${parts[0]!.slice(0, 1)}${parts[1]!.slice(0, 1)}`.toUpperCase();
+}
+
+export function relativeSeats(mySeat: Seat | null): {
+  me: Seat;
+  partner: Seat;
+  left: Seat;
+  right: Seat;
+} {
+  const me = mySeat ?? 0;
+  return {
+    me,
+    partner: ((me + 2) % 4) as Seat,
+    left: ((me + 3) % 4) as Seat,
+    right: ((me + 1) % 4) as Seat,
+  };
+}

@@ -3,7 +3,7 @@ import type { CreateRoomResponse, HealthResponse, RoomInfoResponse } from "@mus/
 export async function createRoom(): Promise<CreateRoomResponse> {
   const response = await fetch("/api/rooms", { method: "POST" });
   if (!response.ok) {
-    throw new Error("Could not create room");
+    throw new Error("No se pudo crear la partida");
   }
   return (await response.json()) as CreateRoomResponse;
 }
@@ -11,7 +11,7 @@ export async function createRoom(): Promise<CreateRoomResponse> {
 export async function getRoom(roomCode: string): Promise<RoomInfoResponse> {
   const response = await fetch(`/api/rooms/${encodeURIComponent(roomCode)}`);
   if (!response.ok) {
-    throw new Error("Could not load room");
+    throw new Error("No se pudo cargar la sala");
   }
   return (await response.json()) as RoomInfoResponse;
 }
