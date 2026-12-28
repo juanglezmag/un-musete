@@ -23,9 +23,9 @@ function turnUrlsFromEnv(raw: string): string[] {
   return urls;
 }
 
-export function iceServersResponse(): RtcIceServersResponse {
+export function iceServersResponse(includeTurn = false): RtcIceServersResponse {
   const iceServers: RtcIceServersResponse["iceServers"] = [{ urls: [...DEFAULT_STUN] }];
-  const turnUrls = turnUrlsFromEnv(process.env.TURN_URL ?? "");
+  const turnUrls = includeTurn ? turnUrlsFromEnv(process.env.TURN_URL ?? "") : [];
   if (turnUrls.length === 0) {
     return { iceServers, hasTurn: false };
   }

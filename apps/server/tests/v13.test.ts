@@ -138,7 +138,7 @@ describe("v1.3 bet ready", () => {
     process.env.TURN_URL = "turn:turn.example:80,turns:turn.example:443";
     process.env.TURN_USERNAME = "mus";
     process.env.TURN_CREDENTIAL = "secret";
-    expect(iceServersResponse()).toMatchObject({
+    expect(iceServersResponse(true)).toMatchObject({
       hasTurn: true,
       iceServers: [
         { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
@@ -147,11 +147,20 @@ describe("v1.3 bet ready", () => {
     });
 
     const rooms = new RoomManager();
+    const roomCode = rooms.createRoom();
+    const joined = rooms.join(roomCode, "Ana");
     const server = createServer((req, res) => handleHttp(req, res, rooms, null));
     await new Promise<void>((resolve) => server.listen(0, resolve));
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("No port");
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/rtc/ice-servers`);
+    const anonymous = await fetch(`http://127.0.0.1:${address.port}/api/rtc/ice-servers`);
+    expect(anonymous.status).toBe(200);
+    const anonymousBody = await anonymous.json();
+    expect(anonymousBody).toMatchObject({ hasTurn: false });
+    expect(JSON.stringify(anonymousBody)).not.toContain("credential");
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/rtc/ice-servers`, {
+      headers: { "x-mus-session": joined.player.sessionToken },
+    });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ hasTurn: true });
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));

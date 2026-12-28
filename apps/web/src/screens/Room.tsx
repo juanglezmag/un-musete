@@ -74,7 +74,7 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
   useEffect(() => {
     if (!session.joined) return;
     let cancelled = false;
-    void getIceServers()
+    void getIceServers(loadSession(roomCode))
       .then((body) => {
         if (cancelled) return;
         if (body.iceServers.length > 0) setIceServers(body.iceServers);

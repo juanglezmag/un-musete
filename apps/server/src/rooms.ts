@@ -96,6 +96,16 @@ export class RoomManager {
     return this.rooms.get(normalizeRoomCode(roomCode));
   }
 
+  hasSession(sessionToken: string): boolean {
+    if (!sessionToken) return false;
+    for (const room of this.rooms.values()) {
+      for (const player of room.players.values()) {
+        if (player.sessionToken === sessionToken) return true;
+      }
+    }
+    return false;
+  }
+
   roomInfo(roomCode: string): RoomInfo {
     const room = this.getRoom(roomCode);
     if (!room) {

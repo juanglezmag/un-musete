@@ -24,8 +24,10 @@ export async function getHealth(): Promise<HealthResponse> {
   return (await response.json()) as HealthResponse;
 }
 
-export async function getIceServers(): Promise<RtcIceServersResponse> {
-  const response = await fetch("/api/rtc/ice-servers");
+export async function getIceServers(sessionToken?: string): Promise<RtcIceServersResponse> {
+  const response = await fetch("/api/rtc/ice-servers", {
+    headers: sessionToken ? { "x-mus-session": sessionToken } : undefined,
+  });
   if (!response.ok) {
     throw new Error("No se pudieron cargar los servidores ICE");
   }

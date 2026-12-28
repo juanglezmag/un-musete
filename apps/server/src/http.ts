@@ -57,7 +57,8 @@ async function handleHttpAsync(
   }
 
   if (req.method === "GET" && url.pathname === "/api/rtc/ice-servers") {
-    sendJson(res, 200, iceServersResponse());
+    const sessionToken = header(req, "x-mus-session");
+    sendJson(res, 200, iceServersResponse(rooms.hasSession(sessionToken)));
     return;
   }
 

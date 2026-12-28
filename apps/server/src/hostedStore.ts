@@ -26,6 +26,18 @@ export async function hostedCreateRoom(): Promise<string> {
   return roomCode;
 }
 
+export async function hostedHasSession(sessionToken: string): Promise<boolean> {
+  if (!sessionToken) return false;
+  const rows = await sql<{ ok: number }>(
+    `select 1 as ok
+     from mus_rooms, jsonb_array_elements(payload->'players') elem
+     where elem->>'sessionToken' = $1
+     limit 1`,
+    [sessionToken],
+  );
+  return rows.length > 0;
+}
+
 export async function hostedRoomInfo(roomCode: string) {
   const room = await loadRoom(normalizeRoomCode(roomCode));
   if (!room) return { exists: false, playerCount: 0, status: "lobby" as const };

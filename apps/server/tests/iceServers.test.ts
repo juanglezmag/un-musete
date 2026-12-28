@@ -29,7 +29,11 @@ describe("ice servers", () => {
     process.env.TURN_URL = "turn:turn.example:80,turns:turn.example:443";
     process.env.TURN_USERNAME = "mus";
     process.env.TURN_CREDENTIAL = "secret";
-    expect(iceServersResponse()).toMatchObject({
+    expect(iceServersResponse()).toEqual({
+      iceServers: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }],
+      hasTurn: false,
+    });
+    expect(iceServersResponse(true)).toMatchObject({
       hasTurn: true,
       iceServers: [
         { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
@@ -42,7 +46,7 @@ describe("ice servers", () => {
     process.env.TURN_URL = "standard.relay.metered.ca:443";
     process.env.TURN_USERNAME = "mus";
     process.env.TURN_CREDENTIAL = "secret";
-    expect(iceServersResponse()).toMatchObject({
+    expect(iceServersResponse(true)).toMatchObject({
       hasTurn: true,
       iceServers: [
         { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
