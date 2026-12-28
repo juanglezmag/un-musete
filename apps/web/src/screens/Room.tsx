@@ -20,6 +20,7 @@ type Gate = "loading" | "missing" | "full" | "name" | "ready";
 
 export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
   const [gate, setGate] = useState<Gate>("loading");
+  const [startedWithoutSeat, setStartedWithoutSeat] = useState(false);
   const [name, setName] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(loadName);
   const [iceServers, setIceServers] = useState<RTCIceServer[]>([
@@ -32,6 +33,7 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
   useEffect(() => {
     let cancelled = false;
     setGate("loading");
+    setStartedWithoutSeat(false);
     void getRoom(roomCode)
       .then((info) => {
         if (cancelled) return;
@@ -46,6 +48,7 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
           return;
         }
         if (!token && info.status !== "lobby") {
+          setStartedWithoutSeat(true);
           setGate("full");
           return;
         }
@@ -94,6 +97,7 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
 
   useEffect(() => {
     if (session.error?.code === "ROOM_FULL" || session.error?.code === "GAME_IN_PROGRESS") {
+      setStartedWithoutSeat(session.error.code === "GAME_IN_PROGRESS");
       setGate("full");
     }
     if (session.error?.code === "ROOM_NOT_FOUND") {
@@ -156,13 +160,18 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
     );
   }
 
-  if (gate === "full") {
+  if (gate === "full" || session.error?.code === "ROOM_FULL" || session.error?.code === "GAME_IN_PROGRESS") {
+    const gameStarted = session.error?.code === "GAME_IN_PROGRESS" || startedWithoutSeat;
     return (
       <main className="screen status-screen">
         <Filigree />
         <p className="eyebrow">Sala {roomCode}</p>
-        <h1 className="display-title">Sala completa</h1>
-        <p className="subtitle">Esta mesa ya tiene 4 jugadores (4/4).</p>
+        <h1 className="display-title">{gameStarted ? "Partida en curso" : "Sala completa"}</h1>
+        <p className="subtitle">
+          {gameStarted
+            ? "Esta partida ya ha empezado. Si ya estabas dentro, ábrela desde el mismo navegador, o crea una partida nueva."
+            : "Esta sala ya está llena (4/4). Si ya estabas dentro, ábrela desde el mismo navegador, o crea una partida nueva."}
+        </p>
         <button className="btn btn-gold" type="button" onClick={() => void createFresh()}>
           Crear nueva partida
         </button>

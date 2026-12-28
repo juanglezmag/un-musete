@@ -130,7 +130,15 @@ export function usePeerMesh(options: {
     const existing = pcs.current.get(peerId);
     if (existing) return existing;
 
-    const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
+    let pc: RTCPeerConnection;
+    try {
+      pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
+    } catch (error) {
+      const syntaxError =
+        error instanceof SyntaxError || (error instanceof DOMException && error.name === "SyntaxError");
+      if (!syntaxError) throw error;
+      pc = new RTCPeerConnection({ iceServers: FALLBACK_ICE });
+    }
     pcs.current.set(peerId, pc);
     iceQueues.current.set(peerId, []);
     setPeerStates((current) => ({ ...current, [peerId]: "connecting" }));
