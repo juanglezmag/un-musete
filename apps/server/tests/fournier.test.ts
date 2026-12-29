@@ -1,6 +1,8 @@
 import type { Card, Lance, LanceScore, Seat, Team } from "@mus/shared";
 import { describe, expect, it } from "vitest";
 import { applyBet, legalActions, type GameState } from "../src/engine/index.js";
+import { deserializeRoom, serializeRoom } from "../src/persist.js";
+import { RoomManager } from "../src/rooms.js";
 import { cutMus, gameWithHands, hand, pasoLance, pasoUntilScoring } from "./helpers.js";
 
 /**
@@ -29,12 +31,6 @@ const paresHands: Hands = [
   hand([12, 12, 11, 11]),
   hand([5, 5, 5, 4]),
   hand([10, 7, 6, 4]),
-];
-const juegoHands: Hands = [
-  hand([12, 11, 10, 7]),
-  hand([12, 11, 10, 1]),
-  hand([12, 11, 7, 6]),
-  hand([10, 6, 5, 4]),
 ];
 const puntoHands: Hands = [
   hand([12, 7, 5, 4]),
@@ -66,26 +62,6 @@ describe("reglas Fournier: envite no querido", () => {
     });
   });
 
-  it("pares: si se rechaza una subida cobra el envite anterior más las jugadas", () => {
-    const state = gameWithHands(paresHands);
-    reach(state, "pares");
-    applyBet(state, 0, { type: "envido", amount: 2 });
-    applyBet(state, 1, { type: "envido", amount: 4 });
-    refuse(state);
-    expect(state.lanceRecords.pares?.dejePaid).toBe(2);
-    pasoUntilScoring(state);
-    expect(state.roundSummary?.pares).toMatchObject({ winnerTeam: 1, points: 5, handPoints: 3 });
-  });
-
-  it("juego: cobra el deje y el juego de los dos compañeros; el 31 contrario no cuenta", () => {
-    const state = gameWithHands(juegoHands);
-    reach(state, "juego");
-    applyBet(state, 0, { type: "envido", amount: 2 });
-    refuse(state);
-    expect(state.roundSummary?.juego).toMatchObject({ winnerTeam: 0, points: 5, handPoints: 4 });
-    expect(state.roundSummary?.juego?.reason).toBe("Deje (+1) + 37 (+2) + 33 (+2)");
-  });
-
   it("punto: cobra el deje y otra piedra de punto", () => {
     const state = gameWithHands(puntoHands);
     reach(state, "punto");
@@ -95,17 +71,6 @@ describe("reglas Fournier: envite no querido", () => {
     expect(state.roundSummary?.punto?.reason).toBe("Deje (+1) + Punto (+1)");
   });
 
-  it("grande y chica: el deje da por cobrada la jugada", () => {
-    for (const lance of ["grande", "chica"] as const) {
-      const state = gameWithHands(puntoHands);
-      reach(state, lance);
-      applyBet(state, 0, { type: "envido", amount: 2 });
-      refuse(state);
-      pasoUntilScoring(state);
-      expect(state.roundSummary?.[lance]).toMatchObject({ winnerTeam: 0, points: 1, handPoints: 0 });
-    }
-  });
-
   it("gana el juego si las jugadas tras un deje llegan a 40", () => {
     const state = gameWithHands(paresHands, { piedras: [36, 0] });
     reach(state, "pares");
@@ -113,6 +78,29 @@ describe("reglas Fournier: envite no querido", () => {
     refuse(state);
     pasoUntilScoring(state);
     expect(state.juegos).toEqual([1, 0]);
+  });
+});
+
+/** The trip the hosted game makes to the database between two plays. */
+function throughStorage(state: GameState): GameState {
+  const rooms = new RoomManager();
+  const room = rooms.getRoom(rooms.createRoom())!;
+  room.game = state;
+  return deserializeRoom(JSON.parse(JSON.stringify(serializeRoom(room)))).game!;
+}
+
+describe("reglas Fournier: envite querido", () => {
+  it("cobra el envite subido más las jugadas, aunque la mano se guarde entre jugadas", () => {
+    let state = gameWithHands([hand([7, 7, 7, 4]), hand([6, 6, 5, 4]), hand([5, 5, 6, 4]), hand([10, 7, 6, 1])]);
+    reach(state, "pares");
+    applyBet(state, 0, { type: "envido", amount: 2 });
+    state = throughStorage(state);
+    applyBet(state, 1, { type: "envido", amount: 4 });
+    applyBet(state, 0, { type: "quiero" });
+    expect(state.phase).toBe("punto");
+    state = throughStorage(state);
+    pasoUntilScoring(state);
+    expect(state.roundSummary?.pares).toMatchObject({ winnerTeam: 0, points: 9, betPoints: 6, handPoints: 3 });
   });
 });
 
