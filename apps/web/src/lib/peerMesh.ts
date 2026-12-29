@@ -42,6 +42,8 @@ const CONNECT_TIMEOUT_MS = 12_000;
 const MAX_CONNECT_TIMEOUT_MS = 30_000;
 const DISCONNECT_TIMEOUT_MS = 5_000;
 const RESEND_MS = 3_000;
+/** Per peer. Each player uploads three copies, so a phone needs three times this. */
+const MAX_VIDEO_BITRATE = 400_000;
 
 export function createPeerMesh(options: {
   myPlayerId: string;
@@ -118,6 +120,7 @@ export function createPeerMesh(options: {
         link.downSince = null;
         failures.delete(peerId);
         onState(peerId, "connected");
+        void limitVideo(pc);
         return;
       }
       link.downSince ??= Date.now();
@@ -266,6 +269,16 @@ export function createPeerMesh(options: {
       }
     },
   };
+}
+
+async function limitVideo(pc: RTCPeerConnection): Promise<void> {
+  for (const { sender, receiver } of pc.getTransceivers()) {
+    if (receiver.track.kind !== "video") continue;
+    const parameters = sender.getParameters();
+    for (const encoding of parameters.encodings) encoding.maxBitrate = MAX_VIDEO_BITRATE;
+    // A browser that rejects the limit still sends video, only heavier.
+    await sender.setParameters(parameters).catch((error: unknown) => console.warn("[mesh]", error));
+  }
 }
 
 function isSignal(value: unknown): value is Signal {
