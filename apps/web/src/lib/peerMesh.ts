@@ -5,11 +5,7 @@ export type PeerLinkState = "connecting" | "connected" | "failed";
  * receiver can tell a reloaded peer from the one it was talking to. Only `hello` may
  * have `to: null`: it announces a link before the other side's id is known.
  */
-type Signal = { from: number; to: number | null } & (
-  | { kind: "hello" }
-  | { kind: "offer" | "answer"; sdp: RTCSessionDescriptionInit }
-  | { kind: "ice"; candidate: RTCIceCandidateInit }
-);
+type Signal = { from: number; to: number | null } & SignalBody;
 
 type SignalBody =
   | { kind: "hello" }

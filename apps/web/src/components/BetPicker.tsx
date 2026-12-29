@@ -1,4 +1,4 @@
-import { clampAmount, legalPresets, OPENING_PRESETS, RAISE_PRESETS } from "../lib/format.js";
+import { BET_PRESETS, clampAmount, legalPresets } from "../lib/format.js";
 import { Sheet } from "./Sheet.js";
 
 type BetPickerProps = {
@@ -23,7 +23,7 @@ export function BetPicker({
   onClose,
 }: BetPickerProps) {
   const raising = currentStake > 0;
-  const presets = legalPresets(raising ? RAISE_PRESETS : OPENING_PRESETS, minAmount, maxAmount);
+  const presets = legalPresets(BET_PRESETS, minAmount, maxAmount);
   const clamped = clampAmount(amount, minAmount, maxAmount);
   const total = currentStake + clamped;
 

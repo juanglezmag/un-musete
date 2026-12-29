@@ -71,13 +71,12 @@ export function Mesa({
   const can = (action: string) => state.legalActions.includes(action);
   const myTurn = state.turnSeat !== null && state.turnSeat === state.mySeat;
   const discarding = can("discard");
-  const scoring = state.roundSummary !== null;
-  const active = !scoring && (myTurn || discarding);
+  const active = myTurn || discarding;
   const bet = state.betState;
   const currentStake = bet?.currentStake ?? 0;
   const minAmount = bet?.minAmount ?? 2;
   const maxAmount = bet?.maxAmount ?? 39;
-  const canEnvido = can("envido") && maxAmount >= minAmount;
+  const canEnvido = can("envido");
   const facingBet = can("quiero");
   const ordago = Boolean(bet?.isOrdago && bet.pendingResponse);
   const me = state.seats[seats.me] ?? null;
@@ -139,9 +138,9 @@ export function Mesa({
         partner={partner}
         stream={player ? remoteStreams[player.playerId] : null}
         mano={state.manoSeat === seat}
-        turn={!scoring && state.turnSeat === seat}
+        turn={state.turnSeat === seat}
         call={calls[seat]}
-        timeoutSeconds={player && !player.connected ? timeoutSeconds : null}
+        timeoutSeconds={timeoutSeconds}
         linkState={player ? peerStates[player.playerId] ?? "connecting" : null}
         onAutoplayBlocked={markAudioBlocked}
       />

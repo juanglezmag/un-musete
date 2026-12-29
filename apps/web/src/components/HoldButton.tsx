@@ -4,12 +4,11 @@ const HOLD_MS = 700;
 
 type HoldButtonProps = {
   label: string;
-  disabled?: boolean;
   onConfirm: () => void;
 };
 
 /** Hold to confirm. Keyboard and screen readers, which cannot hold, press twice instead. */
-export function HoldButton({ label, disabled = false, onConfirm }: HoldButtonProps) {
+export function HoldButton({ label, onConfirm }: HoldButtonProps) {
   const timer = useRef<number | undefined>(undefined);
   const hintTimer = useRef<number | undefined>(undefined);
   const [holding, setHolding] = useState(false);
@@ -38,7 +37,6 @@ export function HoldButton({ label, disabled = false, onConfirm }: HoldButtonPro
     <button
       className="btn btn-alert hold-btn"
       type="button"
-      disabled={disabled}
       data-holding={holding}
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0) return;

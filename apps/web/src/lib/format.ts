@@ -1,4 +1,4 @@
-import type { Card, GamePhase, Lance, Seat, Team } from "@mus/shared";
+import type { Card, Lance, Seat, Team } from "@mus/shared";
 
 const RANK_NAME: Record<Card["rank"], string> = {
   1: "As",
@@ -20,10 +20,9 @@ const SUIT_LABEL: Record<Card["suit"], string> = {
   bastos: "Bastos",
 };
 
-export const OPENING_PRESETS = [2, 4, 5, 10] as const;
-export const RAISE_PRESETS = [2, 4, 5, 10] as const;
+export const BET_PRESETS = [2, 4, 5, 10] as const;
 
-export function lanceLabel(lance: Lance | GamePhase | null): string {
+export function lanceLabel(lance: Lance | null): string {
   switch (lance) {
     case "grande":
       return "Grande";
@@ -35,10 +34,6 @@ export function lanceLabel(lance: Lance | GamePhase | null): string {
       return "Juego";
     case "punto":
       return "Punto";
-    case "mus":
-      return "Mus";
-    case "discard":
-      return "Descarte";
     default:
       return "Mesa";
   }
@@ -48,8 +43,7 @@ export function formatCardAria(card: Card): string {
   return `${RANK_NAME[card.rank]} de ${SUIT_LABEL[card.suit]}`;
 }
 
-export function formatCall(call: string | undefined): string | null {
-  if (!call) return null;
+export function formatCall(call: string): string {
   if (call === "mus") return "Mus";
   if (call === "no mus") return "Corto";
   if (call === "paso") return "Paso";
@@ -120,8 +114,8 @@ function paresKind(hand: Card[]): "none" | "par" | "medias" | "duples" {
   return "none";
 }
 
-export function jugadaChip(hand: Card[] | null): string {
-  if (!hand || hand.length === 0) return "—";
+export function jugadaChip(hand: Card[]): string {
+  if (hand.length === 0) return "—";
   const kind = paresKind(hand);
   const sum = handSum(hand);
   const juego = sum >= 31;

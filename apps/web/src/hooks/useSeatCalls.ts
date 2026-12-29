@@ -28,14 +28,13 @@ export function useSeatCalls(state: ClientRoomState): Calls {
   useEffect(() => {
     const before = previous.current;
     previous.current = state;
-    if (before === state) return;
     const spoke = state.seats.map((player, seat) => {
       const call = player?.lastCall;
       if (!call) return null;
       const held = before.turnSeat === seat && (state.turnSeat !== seat || state.phase !== before.phase);
       if (call === before.seats[seat]?.lastCall && !held) return null;
       count.current += 1;
-      return { text: formatCall(call) ?? call, tone: toneOf(call), count: count.current };
+      return { text: formatCall(call), tone: toneOf(call), count: count.current };
     });
     if (spoke.some(Boolean)) setCalls((current) => current.map((call, seat) => spoke[seat] ?? call));
   }, [state]);

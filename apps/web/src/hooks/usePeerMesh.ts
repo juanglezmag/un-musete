@@ -64,7 +64,6 @@ function withEntry<T>(current: Record<string, T>, key: string, value: T | null):
 
 /** A malformed TURN url makes the constructor throw, which would leave the player with no video at all. */
 function usableIceServers(iceServers: RTCIceServer[]): RTCIceServer[] {
-  if (iceServers.length === 0) return FALLBACK_ICE;
   try {
     new RTCPeerConnection({ iceServers }).close();
     return iceServers;
