@@ -35,7 +35,12 @@ export function useLocalMedia(): LocalMedia {
       }
       try {
         const media = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "user" },
+          video: {
+            facingMode: "user",
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+            frameRate: { ideal: 20 },
+          },
           audio: true,
         });
         attach(media, true, true);
