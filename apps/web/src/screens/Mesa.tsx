@@ -54,6 +54,8 @@ export function Mesa({
   const [selected, setSelected] = useState<string[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerAmount, setPickerAmount] = useState(2);
+  // The stake when the picker opened, so its text does not change while it slides away.
+  const [pickerStake, setPickerStake] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const markAudioBlocked = useCallback(() => setAudioBlocked(true), []);
@@ -112,6 +114,7 @@ export function Mesa({
 
   const openPicker = () => {
     setPickerAmount(minAmount);
+    setPickerStake(currentStake);
     setPickerOpen(true);
   };
 
@@ -274,7 +277,7 @@ export function Mesa({
 
       <BetPicker
         open={pickerOpen && canEnvido}
-        currentStake={currentStake}
+        currentStake={pickerStake}
         minAmount={minAmount}
         maxAmount={maxAmount}
         amount={pickerAmount}
