@@ -26,6 +26,7 @@ type Link = {
   work: Promise<void>;
   /** When the link stopped being connected. Null while connected. */
   downSince: number | null;
+  lastResend: number;
 };
 
 export type MeshPeer = { playerId: string; connected: boolean };
@@ -40,6 +41,7 @@ export type PeerMeshController = {
 const CONNECT_TIMEOUT_MS = 12_000;
 const MAX_CONNECT_TIMEOUT_MS = 30_000;
 const DISCONNECT_TIMEOUT_MS = 5_000;
+const RESEND_MS = 3_000;
 
 export function createPeerMesh(options: {
   myPlayerId: string;
@@ -61,6 +63,12 @@ export function createPeerMesh(options: {
 
   const signal = (peerId: string, link: Link, body: SignalBody) => {
     send(peerId, { ...body, from: link.id, to: link.remoteId } satisfies Signal);
+  };
+
+  // localDescription includes the candidates found so far, so a resend also recovers lost ones.
+  const sendDescription = (peerId: string, link: Link, kind: "offer" | "answer") => {
+    const sdp = link.pc.localDescription;
+    if (sdp) signal(peerId, link, { kind, sdp: sdp.toJSON() });
   };
 
   // Tracks are swapped in place, so a camera that starts late needs no new negotiation.
@@ -93,6 +101,7 @@ export function createPeerMesh(options: {
       iceQueue: [],
       work: Promise.resolve(),
       downSince: Date.now(),
+      lastResend: Date.now(),
     };
     links.set(peerId, link);
     onState(peerId, "connecting");
@@ -145,7 +154,7 @@ export function createPeerMesh(options: {
         await syncTracks(link.pc);
         await link.pc.setLocalDescription(await link.pc.createOffer());
       }
-      signal(peerId, link, { kind: "offer", sdp: link.pc.localDescription!.toJSON() });
+      sendDescription(peerId, link, "offer");
     });
   };
 
@@ -167,8 +176,13 @@ export function createPeerMesh(options: {
       });
       return;
     }
-    // A repeated offer or answer for a link that already has one.
-    if (link.bound) return;
+    if (link.bound) {
+      // A repeated offer means the answer was lost.
+      if (message.kind === "offer") {
+        enqueue(peerId, link, async () => sendDescription(peerId, link, "answer"));
+      }
+      return;
+    }
     link.bound = true;
     enqueue(peerId, link, async () => {
       await applyRemote(link, message.sdp);
@@ -180,7 +194,7 @@ export function createPeerMesh(options: {
       }
       await syncTracks(link.pc);
       await link.pc.setLocalDescription(await link.pc.createAnswer());
-      signal(peerId, link, { kind: "answer", sdp: link.pc.localDescription!.toJSON() });
+      sendDescription(peerId, link, "answer");
     });
   };
 
@@ -213,7 +227,14 @@ export function createPeerMesh(options: {
           : state === "disconnected"
             ? DISCONNECT_TIMEOUT_MS
             : Math.min(CONNECT_TIMEOUT_MS * (failed + 1), MAX_CONNECT_TIMEOUT_MS);
-      if (now - link.downSince < patience) continue;
+      if (now - link.downSince < patience) {
+        if (!link.bound && now - link.lastResend >= RESEND_MS) {
+          link.lastResend = now;
+          if (link.remoteId === null) signal(peerId, link, { kind: "hello" });
+          else offer(peerId, link);
+        }
+        continue;
+      }
       failures.set(peerId, failed + 1);
       reopen(peerId, null);
     }
