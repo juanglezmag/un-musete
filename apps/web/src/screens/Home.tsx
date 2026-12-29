@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from "react";
 import { createRoom } from "../api.js";
-import { Filigree } from "../components/Filigree.js";
 import { Garbanzos } from "../components/Garbanzos.js";
 import { loadName, saveName } from "../lib/storage.js";
 
@@ -58,11 +57,13 @@ export function Home({ onEnterRoom }: HomeProps) {
 
   return (
     <main className="screen home-screen">
-      <Filigree />
-      <h1 className="display-title">Un Musete</h1>
       <Garbanzos />
+      <div className="home-title">
+        <h1 className="display-title">Un Musete</h1>
+        <p className="subtitle">Mus de cuatro, cara a cara</p>
+      </div>
 
-      <form className="panel dashed" onSubmit={joinOpen ? join : create}>
+      <form className="panel" onSubmit={joinOpen ? join : create}>
         <label className="field-label" htmlFor="player-name">
           Tu nombre
         </label>
@@ -87,13 +88,15 @@ export function Home({ onEnterRoom }: HomeProps) {
               value={roomCode}
               maxLength={8}
               autoCapitalize="characters"
+              autoComplete="off"
+              autoCorrect="off"
               placeholder="X7K2AB"
               onChange={(event) => setRoomCode(event.target.value.toUpperCase())}
             />
             <button className="btn btn-gold" type="submit" disabled={busy}>
               Entrar a la sala
             </button>
-            <button className="btn btn-ghost" type="button" onClick={() => setJoinOpen(false)}>
+            <button className="btn btn-quiet" type="button" onClick={() => setJoinOpen(false)}>
               Volver
             </button>
           </>
@@ -102,7 +105,7 @@ export function Home({ onEnterRoom }: HomeProps) {
             <button className="btn btn-gold" type="submit" disabled={busy}>
               {busy ? "Creando partida…" : "Crear partida"}
             </button>
-            <button className="btn btn-ghost" type="button" onClick={() => setJoinOpen(true)}>
+            <button className="btn btn-quiet" type="button" onClick={() => setJoinOpen(true)}>
               Entrar con código
             </button>
           </>

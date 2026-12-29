@@ -1,5 +1,4 @@
 import type { Card, GamePhase, Lance, Seat, Team } from "@mus/shared";
-import { TEAM_NAMES, teamOfSeat } from "@mus/shared";
 
 const RANK_NAME: Record<Card["rank"], string> = {
   1: "As",
@@ -23,14 +22,6 @@ const SUIT_LABEL: Record<Card["suit"], string> = {
 
 export const OPENING_PRESETS = [2, 4, 5, 10] as const;
 export const RAISE_PRESETS = [2, 4, 5, 10] as const;
-
-export function teamName(team: Team): string {
-  return TEAM_NAMES[team];
-}
-
-export function seatTeamName(seat: Seat): string {
-  return TEAM_NAMES[teamOfSeat(seat)];
-}
 
 export function lanceLabel(lance: Lance | GamePhase | null): string {
   switch (lance) {
@@ -72,11 +63,12 @@ export function formatCall(call: string | undefined): string | null {
   return call;
 }
 
+/** First letter of up to two words; emoji are kept only when there is no letter to show. */
 export function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0]!.slice(0, 1).toUpperCase();
-  return `${parts[0]!.slice(0, 1)}${parts[1]!.slice(0, 1)}`.toUpperCase();
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const letters = words.flatMap((word) => word.match(/[\p{L}\p{N}]/u)?.[0] ?? []);
+  if (letters.length > 0) return letters.slice(0, 2).join("").toUpperCase();
+  return [...(words[0] ?? "?")][0]!;
 }
 
 export function relativeSeats(mySeat: Seat | null): {
@@ -91,22 +83,6 @@ export function relativeSeats(mySeat: Seat | null): {
     partner: ((me + 2) % 4) as Seat,
     left: ((me + 3) % 4) as Seat,
     right: ((me + 1) % 4) as Seat,
-  };
-}
-
-/** End-of-hand cross view: left rival is the next seat, right rival is the previous seat. */
-export function conteoSeats(mySeat: Seat | null): {
-  me: Seat;
-  partner: Seat;
-  left: Seat;
-  right: Seat;
-} {
-  const me = mySeat ?? 0;
-  return {
-    me,
-    partner: ((me + 2) % 4) as Seat,
-    left: ((me + 1) % 4) as Seat,
-    right: ((me + 3) % 4) as Seat,
   };
 }
 
@@ -156,8 +132,18 @@ export function jugadaChip(hand: Card[] | null): string {
   return "Punto";
 }
 
-export function teamShort(team: Team): string {
-  return team === 0 ? "O" : "C";
+/** Teams as a player says them at the table. */
+export function sideName(team: Team, myTeam: Team): string {
+  return team === myTeam ? "Nosotros" : "Ellos";
+}
+
+export function cardKey(card: Card): string {
+  return `${card.suit}-${card.rank}`;
+}
+
+/** Highest card first, the way players hold a mus hand. */
+export function sortHand(hand: Card[]): Card[] {
+  return [...hand].sort((a, b) => effectiveRank(b.rank) - effectiveRank(a.rank));
 }
 
 export function clampAmount(value: number, minAmount: number, maxAmount: number): number {

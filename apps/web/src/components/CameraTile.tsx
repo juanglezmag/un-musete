@@ -1,16 +1,18 @@
 import { useEffect, useRef } from "react";
 import type { SeatPlayer } from "@mus/shared";
 import type { PeerLinkState } from "../hooks/usePeerMesh.js";
-import { formatCall, initials } from "../lib/format.js";
+import type { SeatCall } from "../hooks/useSeatCalls.js";
+import { initials } from "../lib/format.js";
 
 type CameraTileProps = {
   player: SeatPlayer | null;
   stream?: MediaStream | null;
   mano?: boolean;
   partner?: boolean;
-  compact?: boolean;
-  emptyLabel?: string;
-  muted?: boolean;
+  /** Round thumbnail with no labels: the local player. */
+  self?: boolean;
+  turn?: boolean;
+  call?: SeatCall | null;
   timeoutSeconds?: number | null;
   linkState?: PeerLinkState | null;
   onAutoplayBlocked?: () => void;
@@ -21,9 +23,9 @@ export function CameraTile({
   stream,
   mano = false,
   partner = false,
-  compact = false,
-  emptyLabel = "Libre",
-  muted = false,
+  self = false,
+  turn = false,
+  call = null,
   timeoutSeconds = null,
   linkState = null,
   onAutoplayBlocked,
@@ -31,66 +33,58 @@ export function CameraTile({
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const showVideo = Boolean(player?.video && stream);
-  const remote = !muted;
-  const playAudio = Boolean(remote && stream);
+  const playAudio = Boolean(!self && stream);
   const mediaActive = Boolean(player && (player.video || player.audio || stream));
-  const showLink =
-    Boolean(player?.connected && mediaActive && linkState && linkState !== "connected");
 
   useEffect(() => {
-    const video = videoRef.current;
-    if (video) {
-      video.srcObject = showVideo ? stream ?? null : null;
-      if (showVideo) {
-        void video.play().catch((error: unknown) => {
-          if (isAutoplayBlock(error)) onAutoplayBlocked?.();
-        });
-      }
-    }
-    const audio = audioRef.current;
-    if (audio) {
-      audio.srcObject = playAudio ? stream ?? null : null;
-      if (playAudio) {
-        void audio.play().catch((error: unknown) => {
-          if (isAutoplayBlock(error)) onAutoplayBlocked?.();
-        });
-      }
-    }
+    const play = (node: HTMLMediaElement | null, active: boolean) => {
+      if (!node) return;
+      node.srcObject = active ? stream ?? null : null;
+      if (!active) return;
+      void node.play().catch((error: unknown) => {
+        if (isAutoplayBlock(error)) onAutoplayBlocked?.();
+      });
+    };
+    play(videoRef.current, showVideo);
+    play(audioRef.current, playAudio);
   }, [showVideo, playAudio, stream, onAutoplayBlocked]);
 
-  const call = formatCall(player?.lastCall);
+  let status: string | null = null;
+  if (player && !player.connected) {
+    status = timeoutSeconds !== null ? `Pasa en ${timeoutSeconds}s` : "Reconectando…";
+  } else if (player && mediaActive && linkState && linkState !== "connected") {
+    status = linkState === "failed" ? "Sin vídeo" : "Conectando…";
+  }
+
+  const className = ["camera-tile", self && "is-self", partner && "is-partner", turn && "is-turn"]
+    .filter(Boolean)
+    .join(" ");
 
   return (
-    <div className={`camera-tile${partner ? " is-partner" : ""}${compact ? " is-compact" : ""}`}>
-      <div className="camera-badges">
-        {mano ? <span className="badge badge-mano">Mano</span> : null}
-        {partner ? <span className="badge badge-partner">Tu pareja</span> : null}
-        {!compact && player && !player.video ? <span className="badge badge-nocam">Sin cám</span> : null}
-        {player && !player.connected ? <span className="badge badge-reconnect">Reconectando…</span> : null}
-        {timeoutSeconds !== null ? (
-          <span className="badge badge-timeout">Auto-paso en {timeoutSeconds}s</span>
-        ) : null}
-        {compact && call ? <span className="chip-call">{call}</span> : null}
+    <div className={className} data-away={player ? !player.connected : undefined}>
+      <div className="camera-frame">
+        {showVideo ? (
+          <video ref={videoRef} autoPlay playsInline muted data-remote-media={self ? undefined : ""} />
+        ) : (
+          <span className="avatar">{player ? initials(player.name) : "·"}</span>
+        )}
       </div>
-
-      {showVideo ? (
-        <video ref={videoRef} autoPlay playsInline muted data-remote-media={remote ? "" : undefined} />
-      ) : (
-        <div className="avatar">{player ? initials(player.name) : "·"}</div>
+      {playAudio ? <audio ref={audioRef} autoPlay data-remote-media="" /> : null}
+      {self ? null : (
+        <>
+          {mano ? <span className="tag tag-mano">Mano</span> : null}
+          {status ? <span className="tag tag-status">{status}</span> : null}
+          <div className="camera-name">
+            <strong>{player?.name ?? "Libre"}</strong>
+            {partner ? <span>Tu pareja</span> : null}
+          </div>
+        </>
       )}
-
-      {playAudio ? <audio ref={audioRef} autoPlay playsInline data-remote-media="" /> : null}
-
-      {showLink ? (
-        <span className={`link-pill${linkState === "failed" ? " is-failed" : ""}`}>
-          {linkState === "failed" ? "Sin P2P" : "Conectando…"}
+      {call ? (
+        <span key={call.count} className="call-bubble" data-tone={call.tone}>
+          {call.text}
         </span>
       ) : null}
-
-      <div className="camera-meta">
-        {!compact && call ? <span className="chip-call">{call}</span> : null}
-        <strong>{player?.name ?? emptyLabel}</strong>
-      </div>
     </div>
   );
 }

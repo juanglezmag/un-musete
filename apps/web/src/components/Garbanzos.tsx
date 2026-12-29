@@ -1,9 +1,5 @@
 import { useId } from "react";
 
-type GarbanzosProps = {
-  size?: "lg" | "sm";
-};
-
 const COINS = [
   { cx: 76, cy: 74, r: 23, rot: -14, mus: 11.2 },
   { cx: 124, cy: 74, r: 23, rot: 12, mus: 11.2 },
@@ -16,7 +12,7 @@ const COINS = [
   { cx: 100, cy: 100, r: 27.5, rot: 0, mus: 13.4 },
 ] as const;
 
-export function Garbanzos({ size = "lg" }: GarbanzosProps) {
+export function Garbanzos() {
   const uid = useId().replace(/:/g, "");
   const face = `${uid}-face`;
   const rim = `${uid}-rim`;
@@ -27,7 +23,7 @@ export function Garbanzos({ size = "lg" }: GarbanzosProps) {
   const clip = `${uid}-clip`;
 
   return (
-    <div className={`garbanzos garbanzos-${size}`} aria-hidden="true">
+    <div className="garbanzos" aria-hidden="true">
       <svg viewBox="0 0 200 200">
         <defs>
           <radialGradient id={face} cx="32%" cy="26%" r="74%">
