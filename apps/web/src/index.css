@@ -1195,7 +1195,7 @@ button:disabled {
   display: grid;
   justify-items: center;
   align-content: start;
-  min-height: 62px;
+  min-height: 76px;
   padding: 6px 2px;
   border-radius: 12px;
   background: var(--sunken);
@@ -1211,9 +1211,14 @@ button:disabled {
   font-size: 1.05rem;
 }
 
-.conteo-lance em {
+.conteo-lance em,
+.conteo-lance small {
   font-size: 0.74rem;
   font-style: normal;
+}
+
+.conteo-lance small {
+  color: var(--ivory);
 }
 
 .conteo-lance[data-side="us"] strong {

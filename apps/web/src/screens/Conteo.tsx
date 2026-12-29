@@ -165,6 +165,7 @@ export function Conteo({ state, summary, error, onNext, onNewMatch, onHelp }: Co
                 <span>{lanceLabel(step.lance)}</span>
                 <strong>{!revealed ? "·" : winnerTeam === null ? "—" : points > 0 ? `+${points}` : "Órdago"}</strong>
                 <em>{revealed && winnerTeam !== null ? sideName(winnerTeam, myTeam) : ""}</em>
+                <small>{revealed ? splitText(step.score) : ""}</small>
               </button>
             );
           })}
@@ -221,6 +222,13 @@ const NOT_PLAYED: LanceScore = {
   wonByMano: false,
   reason: "No jugado",
 };
+
+/** Bet and hands apart, so it is plain that a bet does not replace what the cards are worth. */
+function splitText({ points, handPoints, betPoints, deje }: LanceScore): string {
+  const fromBet = points - handPoints;
+  if (fromBet <= 0 || handPoints <= 0) return "";
+  return `${deje && betPoints === 0 ? "Deje" : "Envite"} ${fromBet} + ${handPoints}`;
+}
 
 function closingText(state: ClientRoomState, summary: RoundSummary, myTeam: 0 | 1): string {
   if (state.winnerTeam !== null) return state.winnerTeam === myTeam ? "¡Ganamos la partida!" : "Ganan la partida";
