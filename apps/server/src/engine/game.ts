@@ -695,18 +695,7 @@ function scoreLance(state: GameState, lance: Lance): LanceScore {
     return emptyLanceScore("No jugado");
   }
   if (record.rejected && record.foldWinner !== null) {
-    const reason = `Deje (+${record.dejePaid})`;
-    return {
-      winnerTeam: record.foldWinner,
-      points: record.dejePaid,
-      detail: reason,
-      betPoints: 0,
-      handPoints: 0,
-      handBreakdown: [],
-      deje: true,
-      wonByMano: false,
-      reason,
-    };
+    return dejeLanceScore(record, handBreakdownFor(state, lance, record.foldWinner));
   }
   if (record.isOrdago) {
     return ordagoLanceScore(state, lance);
@@ -735,6 +724,29 @@ function scoreLance(state: GameState, lance: Lance): LanceScore {
   };
 }
 
+/**
+ * Refused bet. The deje was paid on the spot; at the count the same team also takes the value of both
+ * partners' hands in pares, juego and punto, even with worse cards. In grande and chica the deje is all.
+ */
+function dejeLanceScore(record: LanceRecord, handBreakdown: HandBreakdown[]): LanceScore {
+  const handPoints = handBreakdown.reduce((sum, row) => sum + row.points, 0);
+  const reason = [
+    `Deje (+${record.dejePaid})`,
+    ...handBreakdown.map((row) => `${row.label} (+${row.points})`),
+  ].join(" + ");
+  return {
+    winnerTeam: record.foldWinner,
+    points: record.dejePaid + handPoints,
+    detail: reason,
+    betPoints: 0,
+    handPoints,
+    handBreakdown,
+    deje: true,
+    wonByMano: false,
+    reason,
+  };
+}
+
 function handPointsFor(lance: Lance, breakdown: HandBreakdown[], record: LanceRecord): number {
   if (lance === "grande" || lance === "chica") {
     return record.acceptedAmount > 0 ? 0 : 1;
@@ -743,7 +755,7 @@ function handPointsFor(lance: Lance, breakdown: HandBreakdown[], record: LanceRe
   return breakdown.reduce((sum, row) => sum + row.points, 0);
 }
 
-function handBreakdownFor(state: GameState, lance: Lance, team: Team, winnerSeat: Seat): HandBreakdown[] {
+function handBreakdownFor(state: GameState, lance: Lance, team: Team, winnerSeat?: Seat): HandBreakdown[] {
   if (lance === "pares") {
     const rows: HandBreakdown[] = [];
     for (const seat of [0, 1, 2, 3] as Seat[]) {
@@ -766,9 +778,14 @@ function handBreakdownFor(state: GameState, lance: Lance, team: Team, winnerSeat
     return rows;
   }
   if (lance === "punto") {
-    return [{ seat: winnerSeat, label: "Punto", points: 1 }];
+    return [{ seat: winnerSeat ?? bestPuntoSeat(state, team), label: "Punto", points: 1 }];
   }
   return [];
+}
+
+function bestPuntoSeat(state: GameState, team: Team): Seat {
+  const partners: [Seat, Seat] = team === 0 ? [0, 2] : [1, 3];
+  return comparePunto(state.hands[partners[1]], state.hands[partners[0]]) > 0 ? partners[1] : partners[0];
 }
 
 function lanceReason(
@@ -791,9 +808,10 @@ function lanceReason(
 }
 
 function applyLanceScore(state: GameState, lance: Lance, score: LanceScore): boolean {
-  if (state.lanceRecords[lance]?.rejected) return false;
-  if (score.winnerTeam === null || score.points <= 0) return false;
-  addPiedras(state, score.winnerTeam, score.points);
+  // The deje was already paid when the bet was refused.
+  const due = score.points - (state.lanceRecords[lance]?.dejePaid ?? 0);
+  if (score.winnerTeam === null || due <= 0) return false;
+  addPiedras(state, score.winnerTeam, due);
   return checkJuegoWin(state);
 }
 
@@ -820,14 +838,23 @@ function awardJuego(state: GameState, team: Team): void {
   }
 }
 
+/**
+ * Score shown for a lance when the juego ends before the count: only dejes were ever collected.
+ */
+function collectedScore(state: GameState, lance: Lance, uncollected: string): LanceScore {
+  const record = state.lanceRecords[lance];
+  if (record?.rejected) return dejeLanceScore(record, []);
+  return emptyLanceScore(uncollected);
+}
+
 function finishEarly(state: GameState): void {
   const stopped = "Parado al llegar a 40";
   state.roundSummary = {
-    grande: state.lanceRecords.grande ? scoreLance(state, "grande") : emptyLanceScore(stopped),
-    chica: state.lanceRecords.chica ? scoreLance(state, "chica") : emptyLanceScore(stopped),
-    pares: state.lanceRecords.pares ? scoreLance(state, "pares") : emptyLanceScore(stopped),
-    juego: state.lanceRecords.juego ? scoreLance(state, "juego") : null,
-    punto: state.lanceRecords.punto ? scoreLance(state, "punto") : null,
+    grande: collectedScore(state, "grande", stopped),
+    chica: collectedScore(state, "chica", stopped),
+    pares: collectedScore(state, "pares", stopped),
+    juego: state.lanceRecords.juego ? collectedScore(state, "juego", stopped) : null,
+    punto: state.lanceRecords.punto ? collectedScore(state, "punto", stopped) : null,
     revealedHands: revealHands(state),
     scoreBefore: [...state.scoreBefore],
     scoreAfter: [...state.piedras],
@@ -841,7 +868,9 @@ function finishEarly(state: GameState): void {
 
 function buildRoundSummary(state: GameState, ordagoWinner: Team): RoundSummary {
   const lanceScore = (lance: Lance): LanceScore =>
-    state.lanceRecords[lance] ? scoreLance(state, lance) : emptyLanceScore("No jugado");
+    state.lanceRecords[lance]?.isOrdago && !state.lanceRecords[lance]?.rejected
+      ? scoreLance(state, lance)
+      : collectedScore(state, lance, state.lanceRecords[lance] ? "Sin contar: órdago" : "No jugado");
   return {
     grande: lanceScore("grande"),
     chica: lanceScore("chica"),
@@ -860,13 +889,13 @@ function partialSummary(
   state: GameState,
   parts: { grande: LanceScore; chica?: LanceScore; pares?: LanceScore },
 ): RoundSummary {
-  const stopped = emptyLanceScore("Parado al llegar a 40");
+  const stopped = "Parado al llegar a 40";
   return {
     grande: parts.grande,
-    chica: parts.chica ?? stopped,
-    pares: parts.pares ?? stopped,
-    juego: null,
-    punto: null,
+    chica: parts.chica ?? collectedScore(state, "chica", stopped),
+    pares: parts.pares ?? collectedScore(state, "pares", stopped),
+    juego: state.lanceRecords.juego?.rejected ? collectedScore(state, "juego", stopped) : null,
+    punto: state.lanceRecords.punto?.rejected ? collectedScore(state, "punto", stopped) : null,
     revealedHands: revealHands(state),
     scoreBefore: [...state.scoreBefore],
     scoreAfter: [...state.piedras],
