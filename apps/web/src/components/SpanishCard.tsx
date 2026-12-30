@@ -2,25 +2,29 @@ import type { Card } from "@mus/shared";
 import { formatCardAria } from "../lib/format.js";
 
 type SpanishCardProps = {
-  card?: Card;
-  back?: boolean;
+  card: Card;
   selected?: boolean;
-  selectable?: boolean;
   onClick?: () => void;
 };
 
-export function SpanishCard({ card, back = false, selected = false, selectable = false, onClick }: SpanishCardProps) {
-  const faceDown = back || !card;
-  const src = faceDown ? "/cards/back.png" : `/cards/${card.suit}_${card.rank}.png`;
-  const label = faceDown ? "Carta boca abajo" : formatCardAria(card);
+/** A button only while it can be picked; otherwise a plain picture. */
+export function SpanishCard({ card, selected = false, onClick }: SpanishCardProps) {
+  const src = `/cards/${card.suit}_${card.rank}.png`;
+  const label = formatCardAria(card);
 
+  if (!onClick) {
+    return (
+      <span className="spanish-card">
+        <img src={src} alt={label} draggable={false} />
+      </span>
+    );
+  }
   return (
     <button
       type="button"
-      className={`spanish-card${selected ? " is-selected" : ""}${selectable ? " is-selectable" : ""}`}
+      className={`spanish-card is-selectable${selected ? " is-selected" : ""}`}
       onClick={onClick}
-      disabled={!selectable}
-      aria-pressed={selectable ? selected : undefined}
+      aria-pressed={selected}
       aria-label={label}
     >
       <img src={src} alt="" draggable={false} />

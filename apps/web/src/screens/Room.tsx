@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { SeatPlayer } from "@mus/shared";
 import { createRoom, getIceServers, getRoom } from "../api.js";
-import { Filigree } from "../components/Filigree.js";
 import { Toast } from "../components/Toast.js";
 import { useLocalMedia } from "../hooks/useLocalMedia.js";
 import { usePeerMesh } from "../hooks/usePeerMesh.js";
@@ -139,7 +138,6 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
   if (gate === "loading") {
     return (
       <main className="screen status-screen">
-        <Filigree />
         <p className="eyebrow">Sala {roomCode}</p>
         <h1 className="display-title">Cargando…</h1>
       </main>
@@ -149,7 +147,6 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
   if (gate === "missing") {
     return (
       <main className="screen status-screen">
-        <Filigree />
         <p className="eyebrow">Sala {roomCode}</p>
         <h1 className="display-title">Sala no encontrada</h1>
         <p className="subtitle">El enlace ha caducado o el código no existe.</p>
@@ -164,7 +161,6 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
     const gameStarted = session.error?.code === "GAME_IN_PROGRESS" || startedWithoutSeat;
     return (
       <main className="screen status-screen">
-        <Filigree />
         <p className="eyebrow">Sala {roomCode}</p>
         <h1 className="display-title">{gameStarted ? "Partida en curso" : "Sala completa"}</h1>
         <p className="subtitle">
@@ -175,7 +171,7 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
         <button className="btn btn-gold" type="button" onClick={() => void createFresh()}>
           Crear nueva partida
         </button>
-        <button className="btn btn-ghost" type="button" onClick={onHome}>
+        <button className="btn btn-quiet" type="button" onClick={onHome}>
           Volver al inicio
         </button>
       </main>
@@ -185,10 +181,9 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
   if (gate === "name") {
     return (
       <main className="screen status-screen">
-        <Filigree />
         <p className="eyebrow">Sala {roomCode}</p>
         <h1 className="display-title">¿Cómo te llamas?</h1>
-        <form className="panel dashed" onSubmit={submitName}>
+        <form className="panel" onSubmit={submitName}>
           <label className="field-label" htmlFor="join-name">
             Tu nombre en la mesa
           </label>
@@ -226,8 +221,7 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
       />
       {!session.state ? (
         <main className="screen status-screen">
-          <Filigree />
-          <p className="eyebrow">Sala {roomCode}</p>
+            <p className="eyebrow">Sala {roomCode}</p>
           <h1 className="display-title">Entrando…</h1>
         </main>
       ) : playing ? (
@@ -238,6 +232,7 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
           peerStates={peerMesh.states}
           videoEnabled={media.videoEnabled}
           audioEnabled={media.audioEnabled}
+          error={session.error}
           onToggleVideo={media.toggleVideo}
           onToggleAudio={media.toggleAudio}
           onMus={session.musDecision}
@@ -245,12 +240,11 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
           onBet={session.bet}
           onNext={session.nextRound}
           onNewMatch={() => void createFresh()}
-          nextLocked={Boolean(session.error)}
+          onLeave={onHome}
         />
       ) : (
         <Lobby
           state={session.state}
-          playerName={name ?? ""}
           localStream={media.stream}
           videoEnabled={media.videoEnabled}
           audioEnabled={media.audioEnabled}
@@ -259,6 +253,7 @@ export function Room({ roomCode, onHome, onEnterRoom }: RoomProps) {
           onToggleAudio={media.toggleAudio}
           onPickSeat={session.pickSeat}
           onStart={session.start}
+          onLeave={onHome}
         />
       )}
     </>

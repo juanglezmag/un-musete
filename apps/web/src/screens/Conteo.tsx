@@ -1,206 +1,241 @@
-import { useEffect, useState } from "react";
-import type { Card, ClientRoomState, LanceScore, Seat } from "@mus/shared";
+import { useEffect, useMemo, useState } from "react";
+import type { ClientRoomState, Lance, LanceScore, RoundSummary, Seat } from "@mus/shared";
+import { teamOfSeat } from "@mus/shared";
+import { Icon } from "../components/Icon.js";
+import { ScoreSide } from "../components/ScoreSide.js";
 import { SpanishCard } from "../components/SpanishCard.js";
-import { conteoSeats, jugadaChip, lanceLabel, seatTeamName, teamName, teamShort } from "../lib/format.js";
+import { cardKey, jugadaChip, lanceLabel, relativeSeats, sideName, sortHand } from "../lib/format.js";
+import { sound } from "../lib/sound.js";
+
+const FIRST_STEP_MS = 700;
+const STEP_MS = 1300;
 
 type ConteoProps = {
   state: ClientRoomState;
+  summary: RoundSummary;
+  error: unknown;
   onNext: () => void;
   onNewMatch: () => void;
-  nextLocked?: boolean;
+  onHelp: () => void;
 };
 
-export function Conteo({ state, onNext, onNewMatch, nextLocked = false }: ConteoProps) {
-  const summary = state.roundSummary;
-  const [awaitingRound, setAwaitingRound] = useState<number | null>(null);
-  const finished = state.winnerTeam !== null || state.phase === "finished" || state.status === "finished";
-  const seats = conteoSeats(state.mySeat);
+type Step = { lance: Lance; score: LanceScore };
+
+/** The count, told lance by lance in the order it is collected. A tap jumps to the end. */
+export function Conteo({ state, summary, error, onNext, onNewMatch, onHelp }: ConteoProps) {
+  const steps = useMemo(() => stepsOf(summary), [summary]);
+  const paid = useMemo(() => steps.filter((step) => step.score.winnerTeam !== null), [steps]);
+  const [shown, setShown] = useState(() => (prefersReducedMotion() ? paid.length : 0));
+  const [ended, setEnded] = useState(prefersReducedMotion);
+  const [picked, setPicked] = useState<Lance | null>(null);
+  const [sent, setSent] = useState(false);
+
+  useEffect(() => {
+    if (ended) return;
+    const timer = window.setTimeout(
+      () => {
+        if (shown >= paid.length) {
+          setEnded(true);
+          return;
+        }
+        setShown(shown + 1);
+        sound.stone();
+      },
+      shown === 0 ? FIRST_STEP_MS : STEP_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [shown, ended, paid.length]);
+
+  useEffect(() => {
+    if (ended && summary.juegoWinner !== null) sound.win();
+  }, [ended, summary.juegoWinner]);
+
+  useEffect(() => {
+    if (error) setSent(false);
+  }, [error]);
+
+  const seats = relativeSeats(state.mySeat);
+  const myTeam = teamOfSeat(seats.me);
+  const theirTeam = myTeam === 0 ? 1 : 0;
+  const collected = paid.slice(0, shown);
+  const last = collected.at(-1) ?? null;
+  const focus = ended ? steps.find((step) => step.lance === picked) ?? null : last;
+  const finished = state.winnerTeam !== null;
   const ready = new Set(state.readyForNext);
-  const readyCount = state.readyForNext.length;
-  const connectedCount = state.seats.filter((player) => player?.connected).length;
-  const iAmReady = state.mySeat !== null && ready.has(state.mySeat);
+  const connected = state.seats.filter((player) => player?.connected).length;
+  const waiting = sent || (state.mySeat !== null && ready.has(state.mySeat));
 
-  useEffect(() => {
-    if (awaitingRound !== null && state.roundNumber !== awaitingRound) {
-      setAwaitingRound(null);
-    }
-  }, [awaitingRound, state.roundNumber]);
+  const side = (team: 0 | 1, mirrored = false) => {
+    const won = collected.reduce((sum, step) => sum + (step.score.winnerTeam === team ? step.score.points : 0), 0);
+    return (
+      <ScoreSide
+        name={sideName(team, myTeam)}
+        piedras={summary.scoreBefore[team] + won}
+        juegos={state.scores.juegos[team] - (summary.juegoWinner === team && !ended ? 1 : 0)}
+        gain={!ended && last?.score.winnerTeam === team ? last.score.points : 0}
+        popKey={shown}
+        mirrored={mirrored}
+      />
+    );
+  };
 
-  useEffect(() => {
-    if (nextLocked) setAwaitingRound(null);
-  }, [nextLocked]);
-
-  if (!summary) return null;
-
-  const lastLance = summary.juego ? "juego" : summary.punto ? "punto" : "juego";
-  const lastScore = summary.juego ?? summary.punto;
-  const orosDelta = piedrasDelta(summary.scoreBefore[0], summary.scoreAfter[0]);
-  const copasDelta = piedrasDelta(summary.scoreBefore[1], summary.scoreAfter[1]);
-  const waiting = iAmReady || awaitingRound === state.roundNumber;
+  const hand = (seat: Seat, area: string) => {
+    const cards = summary.revealedHands[seat] ?? [];
+    const gain = collected.reduce(
+      (sum, step) =>
+        sum + step.score.handBreakdown.reduce((own, row) => own + (row.seat === seat ? row.points : 0), 0),
+      0,
+    );
+    const winner = focus?.score.winnerTeam ?? null;
+    const role = focus === null || winner === null ? undefined : winner === teamOfSeat(seat) ? "wins" : "loses";
+    return (
+      <article className="conteo-seat" data-area={area} data-role={role}>
+        <header>
+          <strong>{seat === seats.me ? "Tú" : state.seats[seat]?.name ?? `Asiento ${seat}`}</strong>
+          <span className="conteo-jugada">{jugadaChip(cards)}</span>
+          {gain > 0 ? (
+            <span key={gain} className="conteo-gain">
+              +{gain}
+            </span>
+          ) : null}
+          {ready.has(seat) ? (
+            <span className="conteo-ready" role="img" aria-label="Listo">
+              <Icon name="check" />
+            </span>
+          ) : null}
+        </header>
+        <div className="conteo-cards">
+          {sortHand(cards).map((card) => (
+            <SpanishCard key={cardKey(card)} card={card} />
+          ))}
+        </div>
+      </article>
+    );
+  };
 
   return (
-    <div className="conteo-overlay">
-      <section className="conteo-cruz">
-        <SeatHands
-          name={playerName(state, seats.partner)}
-          role="Tu pareja"
-          team={seatTeamName(seats.partner)}
-          hand={summary.revealedHands[seats.partner] ?? null}
-          ready={ready.has(seats.partner)}
-          layout="row"
-        />
+    <div
+      className="conteo-overlay"
+      onClick={() => {
+        setShown(paid.length);
+        setEnded(true);
+      }}
+    >
+      <header className="hud">
+        {side(myTeam)}
+        <button
+          className="icon-btn"
+          type="button"
+          aria-label="Ayuda y opciones"
+          onClick={(event) => {
+            event.stopPropagation();
+            onHelp();
+          }}
+        >
+          <Icon name="menu" />
+        </button>
+        {side(theirTeam, true)}
+      </header>
 
-        <div className="conteo-rivals">
-          <SeatHands
-            name={playerName(state, seats.left)}
-            team={seatTeamName(seats.left)}
-            hand={summary.revealedHands[seats.left] ?? null}
-            ready={ready.has(seats.left)}
-            layout="fan"
-          />
-          <SeatHands
-            name={playerName(state, seats.right)}
-            team={seatTeamName(seats.right)}
-            hand={summary.revealedHands[seats.right] ?? null}
-            ready={ready.has(seats.right)}
-            layout="fan"
-          />
-        </div>
-
-        <div className="conteo-felt">
-          {summary.juegoWinner !== null ? (
-            <p className="conteo-juego-banner">¡Juego para {teamName(summary.juegoWinner)}!</p>
-          ) : null}
-          {finished ? (
-            <p className="conteo-vaca">{teamName(state.winnerTeam ?? 0)} gana la vaca</p>
-          ) : null}
-          {summary.ordagoWinner !== undefined ? (
-            <p className="conteo-ordago">Órdago de {teamName(summary.ordagoWinner)}</p>
-          ) : null}
-          <div className="conteo-scoreline">
-            <span>
-              Oros {summary.scoreBefore[0]} → {summary.scoreAfter[0]}
-              {orosDelta > 0 ? ` (+${orosDelta})` : ""}
-            </span>
-            <span>
-              {copasDelta > 0 ? `(+${copasDelta}) ` : ""}
-              {summary.scoreBefore[1]} → {summary.scoreAfter[1]} Copas
-            </span>
-          </div>
-          <div className="conteo-lance-pills">
-            <LancePill title="Grande" score={summary.grande} />
-            <LancePill title="Chica" score={summary.chica} />
-            <LancePill title="Pares" score={summary.pares} />
-            <LancePill title={lanceLabel(lastLance)} score={lastScore} />
-          </div>
-        </div>
-
-        <SeatHands
-          name={`${playerName(state, seats.me)} (Tú)`}
-          team={seatTeamName(seats.me)}
-          hand={summary.revealedHands[seats.me] ?? state.myHand}
-          ready={ready.has(seats.me)}
-          layout="row"
-          mine
-        />
-
-        {finished ? (
-          <button className="btn btn-gold conteo-cta" type="button" onClick={onNewMatch}>
-            Nueva partida
-          </button>
-        ) : (
-          <button
-            className="btn btn-gold conteo-cta"
-            type="button"
-            disabled={waiting || nextLocked || !state.legalActions.includes("next_round")}
-            onClick={() => {
-              setAwaitingRound(state.roundNumber);
-              onNext();
-            }}
-          >
-            {waiting
-              ? `Esperando al resto (${readyCount}/${connectedCount})…`
-              : `Listo para siguiente mano (${readyCount}/${connectedCount})`}
-          </button>
-        )}
+      <section className="conteo-table">
+        {hand(seats.partner, "partner")}
+        {hand(seats.left, "left")}
+        {hand(seats.right, "right")}
+        {hand(seats.me, "me")}
       </section>
+
+      <section className="conteo-felt">
+        <div className="conteo-lances">
+          {steps.map((step) => {
+            const { winnerTeam, points } = step.score;
+            const revealed = ended || collected.includes(step);
+            return (
+              <button
+                key={step.lance}
+                className="conteo-lance"
+                type="button"
+                disabled={!ended}
+                aria-pressed={focus?.lance === step.lance}
+                data-side={revealed && winnerTeam !== null ? (winnerTeam === myTeam ? "us" : "them") : undefined}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setPicked(picked === step.lance ? null : step.lance);
+                }}
+              >
+                <span>{lanceLabel(step.lance)}</span>
+                <strong>{!revealed ? "·" : winnerTeam === null ? "—" : points > 0 ? `+${points}` : "Órdago"}</strong>
+                <em>{revealed && winnerTeam !== null ? sideName(winnerTeam, myTeam) : ""}</em>
+                <small>{revealed ? splitText(step.score) : ""}</small>
+              </button>
+            );
+          })}
+        </div>
+        <p className="conteo-reason" aria-live="polite" data-win={ended && focus === null && summary.juegoWinner !== null}>
+          {focus ? focus.score.reason : ended ? closingText(state, summary, myTeam) : "Enseñamos cartas…"}
+        </p>
+      </section>
+
+      <button
+        className="btn btn-gold conteo-cta"
+        type="button"
+        disabled={!finished && (waiting || !state.legalActions.includes("next_round"))}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (finished) {
+            onNewMatch();
+            return;
+          }
+          setSent(true);
+          onNext();
+        }}
+      >
+        {finished
+          ? "Nueva partida"
+          : waiting
+            ? `Esperando al resto (${state.readyForNext.length}/${connected})…`
+            : "Siguiente mano"}
+      </button>
     </div>
   );
 }
 
-function SeatHands({
-  name,
-  role,
-  team,
-  hand,
-  ready,
-  layout,
-  mine = false,
-}: {
-  name: string;
-  role?: string;
-  team: string;
-  hand: Card[] | null;
-  ready: boolean;
-  layout: "row" | "fan";
-  mine?: boolean;
-}) {
-  const cards = hand ?? [];
-  return (
-    <article className={`conteo-seat${mine ? " is-mine" : ""}`}>
-      <header className={`conteo-seat-head${layout === "fan" ? " is-compact" : ""}`}>
-        <div className="conteo-seat-who">
-          <strong>{name}</strong>
-          {role ? <span className="conteo-role">{role}</span> : null}
-          {layout === "row" ? <span className="conteo-team">{team}</span> : null}
-          {layout === "fan" && ready ? (
-            <span className="conteo-ready" aria-label="Listo">
-              ✓
-            </span>
-          ) : null}
-        </div>
-        <div className="conteo-seat-meta">
-          {layout === "fan" ? <span className="conteo-team">{team}</span> : null}
-          <span className="conteo-chip">{jugadaChip(hand)}</span>
-          {layout === "row" && ready ? (
-            <span className="conteo-ready" aria-label="Listo">
-              ✓
-            </span>
-          ) : null}
-        </div>
-      </header>
-      <div className={layout === "fan" ? "conteo-fan" : "conteo-row"}>
-        {cards.map((card, index) => (
-          <SpanishCard key={`${card.suit}-${card.rank}-${index}`} card={card} />
-        ))}
-      </div>
-    </article>
-  );
+function stepsOf(summary: RoundSummary): Step[] {
+  const last: Step = summary.punto
+    ? { lance: "punto", score: summary.punto }
+    : { lance: "juego", score: summary.juego ?? NOT_PLAYED };
+  return [
+    { lance: "grande", score: summary.grande },
+    { lance: "chica", score: summary.chica },
+    { lance: "pares", score: summary.pares },
+    last,
+  ];
 }
 
-function LancePill({ title, score }: { title: string; score: LanceScore | null }) {
-  const winner = score?.winnerTeam ?? null;
-  const points = score?.points ?? 0;
-  return (
-    <span className="conteo-lance-pill">
-      <em>{title}</em>
-      {winner !== null && points > 0 ? (
-        <strong>
-          +{points} {teamShort(winner)}
-        </strong>
-      ) : winner !== null ? (
-        <strong>{teamShort(winner)}</strong>
-      ) : (
-        <strong>—</strong>
-      )}
-    </span>
-  );
+const NOT_PLAYED: LanceScore = {
+  winnerTeam: null,
+  points: 0,
+  detail: "No jugado",
+  betPoints: 0,
+  handPoints: 0,
+  handBreakdown: [],
+  deje: false,
+  wonByMano: false,
+  reason: "No jugado",
+};
+
+/** Bet and hands apart, so it is plain that a bet does not replace what the cards are worth. */
+function splitText({ points, handPoints, betPoints, deje }: LanceScore): string {
+  const fromBet = points - handPoints;
+  if (fromBet <= 0 || handPoints <= 0) return "";
+  return `${deje && betPoints === 0 ? "Deje" : "Envite"} ${fromBet} + ${handPoints}`;
 }
 
-function playerName(state: ClientRoomState, seat: Seat): string {
-  return state.seats[seat]?.name ?? `Asiento ${seat}`;
+function closingText(state: ClientRoomState, summary: RoundSummary, myTeam: 0 | 1): string {
+  if (state.winnerTeam !== null) return state.winnerTeam === myTeam ? "¡Ganamos la partida!" : "Ganan la partida";
+  if (summary.juegoWinner !== null) return summary.juegoWinner === myTeam ? "¡Juego para nosotros!" : "Juego para ellos";
+  return "Toca un lance para ver sus piedras";
 }
 
-function piedrasDelta(before: number, after: number): number {
-  return after >= before ? after - before : 0;
+function prefersReducedMotion(): boolean {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }

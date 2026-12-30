@@ -1,11 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { BetActionType, ClientRoomState, Seat, SeatPlayer } from "@mus/shared";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import type { BetActionType, ClientRoomState, Lance, Seat } from "@mus/shared";
+import { teamOfSeat } from "@mus/shared";
 import { BetPicker } from "../components/BetPicker.js";
 import { CameraTile } from "../components/CameraTile.js";
-import { Garbanzos } from "../components/Garbanzos.js";
+import { HelpSheet } from "../components/HelpSheet.js";
+import { HoldButton } from "../components/HoldButton.js";
+import { Icon } from "../components/Icon.js";
+import { MediaButtons } from "../components/MediaButtons.js";
+import { ScoreSide } from "../components/ScoreSide.js";
 import { SpanishCard } from "../components/SpanishCard.js";
+import { useActionLock } from "../hooks/useActionLock.js";
 import type { PeerLinkState } from "../hooks/usePeerMesh.js";
-import { clampAmount, lanceLabel, relativeSeats } from "../lib/format.js";
+import { useSeatCalls } from "../hooks/useSeatCalls.js";
+import { cardKey, clampAmount, jugadaChip, lanceLabel, relativeSeats, sortHand } from "../lib/format.js";
+import { sound, unlockSound } from "../lib/sound.js";
 import { Conteo } from "./Conteo.js";
 
 type MesaProps = {
@@ -15,6 +23,7 @@ type MesaProps = {
   peerStates: Record<string, PeerLinkState>;
   videoEnabled: boolean;
   audioEnabled: boolean;
+  error: unknown;
   onToggleVideo: () => void;
   onToggleAudio: () => void;
   onMus: (mus: boolean) => void;
@@ -22,7 +31,7 @@ type MesaProps = {
   onBet: (action: BetActionType, amount?: number) => void;
   onNext: (roundNumber: number) => void;
   onNewMatch: () => void;
-  nextLocked?: boolean;
+  onLeave: () => void;
 };
 
 export function Mesa({
@@ -32,6 +41,7 @@ export function Mesa({
   peerStates,
   videoEnabled,
   audioEnabled,
+  error,
   onToggleVideo,
   onToggleAudio,
   onMus,
@@ -39,300 +49,289 @@ export function Mesa({
   onBet,
   onNext,
   onNewMatch,
-  nextLocked = false,
+  onLeave,
 }: MesaProps) {
-  const [selected, setSelected] = useState<number[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerAmount, setPickerAmount] = useState(2);
+  // The stake when the picker opened, so its text does not change while it slides away.
+  const [pickerStake, setPickerStake] = useState(0);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const markAudioBlocked = useCallback(() => setAudioBlocked(true), []);
-  const seats = relativeSeats(state.mySeat);
-  const myTurn = state.turnSeat !== null && state.turnSeat === state.mySeat;
-  const discarding = state.legalActions.includes("discard");
-  const scoring = state.phase === "scoring" || state.phase === "finished" || Boolean(state.roundSummary);
-  const turnName = state.turnSeat !== null ? state.seats[state.turnSeat]?.name ?? "…" : null;
-  const lanceName = lanceLabel(state.lance ?? state.phase);
-  const bet = state.betState;
-  const currentStake = bet?.currentStake ?? 0;
-  const dejePoints = bet?.dejePoints ?? 0;
-  const minAmount = bet?.minAmount ?? 2;
-  const maxAmount = bet?.maxAmount ?? 39;
-  const raising = currentStake > 0;
-  const canEnvido = state.legalActions.includes("envido") && maxAmount >= minAmount;
-  const facingBet = state.legalActions.includes("quiero") || state.legalActions.includes("no_quiero");
-  const myTeam = state.mySeat === null ? 0 : ((state.mySeat % 2) as 0 | 1);
+  const closePicker = useCallback(() => setPickerOpen(false), []);
+  const closeHelp = useCallback(() => setHelpOpen(false), []);
+  const { sending, run } = useActionLock(state, error);
+  const calls = useSeatCalls(state);
   const timeoutSeconds = useTimeoutSeconds(state.turnTimeoutAt);
 
-  const partner = playerAt(state, seats.partner);
-  const left = playerAt(state, seats.left);
-  const right = playerAt(state, seats.right);
-  const me = playerAt(state, seats.me);
-
-  const lancePills = useMemo(() => {
-    const last = state.lance === "punto" || state.phase === "punto" ? "punto" : "juego";
-    return ["grande", "chica", "pares", last] as const;
-  }, [state.lance, state.phase]);
+  const seats = relativeSeats(state.mySeat);
+  const myTeam = teamOfSeat(seats.me);
+  const theirTeam = myTeam === 0 ? 1 : 0;
+  const can = (action: string) => state.legalActions.includes(action);
+  const myTurn = state.turnSeat !== null && state.turnSeat === state.mySeat;
+  const discarding = can("discard");
+  const active = myTurn || discarding;
+  const bet = state.betState;
+  const currentStake = bet?.currentStake ?? 0;
+  const minAmount = bet?.minAmount ?? 2;
+  const maxAmount = bet?.maxAmount ?? 39;
+  const canEnvido = can("envido");
+  const facingBet = can("quiero");
+  const ordago = Boolean(bet?.isOrdago && bet.pendingResponse);
+  const me = state.seats[seats.me] ?? null;
+  const hand = sortHand(state.myHand);
 
   useEffect(() => {
     if (!canEnvido) setPickerOpen(false);
   }, [canEnvido]);
 
   useEffect(() => {
-    setPickerAmount((current) => clampAmount(current, minAmount, maxAmount));
-  }, [minAmount, maxAmount]);
+    if (!discarding) setSelected([]);
+  }, [discarding]);
 
-  const toggleCard = (index: number) => {
-    if (!discarding) return;
-    setSelected((current) =>
-      current.includes(index) ? current.filter((item) => item !== index) : [...current, index],
-    );
+  useEffect(() => {
+    if (active) sound.turn();
+  }, [active, state.phase]);
+
+  useEffect(() => {
+    if (ordago) sound.ordago();
+  }, [ordago]);
+
+  useEffect(() => {
+    if (state.phase === "mus") sound.deal(4);
+  }, [state.phase, state.roundNumber]);
+
+  const toggleCard = (key: string) => {
+    setSelected((current) => (current.includes(key) ? current.filter((item) => item !== key) : [...current, key]));
   };
 
   const submitDiscard = () => {
-    if (selected.length === 0) return;
-    onDiscard(selected);
-    setSelected([]);
+    const indices = state.myHand.flatMap((card, index) => (selected.includes(cardKey(card)) ? [index] : []));
+    if (indices.length > 0) run(() => onDiscard(indices));
   };
 
   const openPicker = () => {
-    setPickerAmount(clampAmount(minAmount, minAmount, maxAmount));
+    setPickerAmount(minAmount);
+    setPickerStake(currentStake);
     setPickerOpen(true);
   };
 
   const confirmPicker = () => {
-    const amount = clampAmount(pickerAmount, minAmount, maxAmount);
-    if (!canEnvido || amount < minAmount || amount > maxAmount) return;
-    onBet("envido", amount);
-    setPickerOpen(false);
+    run(() => {
+      onBet("envido", clampAmount(pickerAmount, minAmount, maxAmount));
+      setPickerOpen(false);
+    });
   };
 
   const unlockAudio = () => {
     const nodes = document.querySelectorAll<HTMLMediaElement>("[data-remote-media]");
-    void Promise.all(
-      [...nodes].map((node) =>
-        node.play().catch(() => undefined),
-      ),
-    ).then(() => setAudioBlocked(false));
+    void Promise.all([...nodes].map((node) => node.play().catch(() => undefined))).then(() => setAudioBlocked(false));
   };
 
-  const defaultAmount = clampAmount(2, minAmount, maxAmount);
+  const tile = (seat: Seat, partner = false) => {
+    const player = state.seats[seat] ?? null;
+    return (
+      <CameraTile
+        key={seat}
+        player={player}
+        partner={partner}
+        stream={player ? remoteStreams[player.playerId] : null}
+        mano={state.manoSeat === seat}
+        turn={state.turnSeat === seat}
+        call={calls[seat]}
+        timeoutSeconds={timeoutSeconds}
+        linkState={player ? peerStates[player.playerId] ?? "connecting" : null}
+        onAutoplayBlocked={markAudioBlocked}
+      />
+    );
+  };
 
   return (
-    <main className={`screen mesa-screen${pickerOpen && canEnvido ? " is-picking" : ""}`}>
-      <section className="camera-zone">
-        <CameraTile
-          player={left}
-          stream={left ? remoteStreams[left.playerId] : null}
-          mano={state.manoSeat === seats.left}
-          timeoutSeconds={timeoutFor(left, timeoutSeconds)}
-          linkState={left ? peerStates[left.playerId] ?? "connecting" : null}
-          onAutoplayBlocked={markAudioBlocked}
-        />
-        <CameraTile
-          player={partner}
-          stream={partner ? remoteStreams[partner.playerId] : null}
-          mano={state.manoSeat === seats.partner}
-          partner
-          timeoutSeconds={timeoutFor(partner, timeoutSeconds)}
-          linkState={partner ? peerStates[partner.playerId] ?? "connecting" : null}
-          onAutoplayBlocked={markAudioBlocked}
-        />
-        <CameraTile
-          player={right}
-          stream={right ? remoteStreams[right.playerId] : null}
-          mano={state.manoSeat === seats.right}
-          timeoutSeconds={timeoutFor(right, timeoutSeconds)}
-          linkState={right ? peerStates[right.playerId] ?? "connecting" : null}
-          onAutoplayBlocked={markAudioBlocked}
-        />
-        <div className="self-pip">
-          <CameraTile
-            player={me ? { ...me, video: videoEnabled, audio: audioEnabled } : null}
-            stream={localStream}
-            mano={state.manoSeat === seats.me}
-            compact
-            muted
-            emptyLabel="Tú"
-            timeoutSeconds={timeoutFor(me, timeoutSeconds)}
-          />
-          <div className="pip-toggles">
-            <button type="button" onClick={onToggleVideo}>
-              {videoEnabled ? "Cam" : "Cam off"}
-            </button>
-            <button type="button" onClick={onToggleAudio}>
-              {audioEnabled ? "Mic" : "Mic off"}
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {audioBlocked ? (
-        <button className="btn btn-gold audio-unlock" type="button" onClick={unlockAudio}>
-          Activar audio
+    <main className="screen mesa-screen" data-ordago={ordago} onPointerDown={unlockSound}>
+      <header className="hud">
+        <ScoreSide name="Nosotros" piedras={state.scores.piedras[myTeam]} juegos={state.scores.juegos[myTeam]} />
+        <button className="icon-btn" type="button" aria-label="Ayuda y opciones" onClick={() => setHelpOpen(true)}>
+          <Icon name="menu" />
         </button>
-      ) : null}
+        <ScoreSide
+          name="Ellos"
+          piedras={state.scores.piedras[theirTeam]}
+          juegos={state.scores.juegos[theirTeam]}
+          mirrored
+        />
+      </header>
 
-      <section className="tapete">
-        <div className="scoreboard">
-          <div>
-            <p className="eyebrow">{myTeam === 0 ? "Oros · tú" : "Oros"}</p>
-            <p className="score-num">{state.scores.piedras[0]}</p>
-            <p className="score-games">Juegos {state.scores.juegos[0]}/3</p>
-          </div>
-          <Garbanzos size="sm" />
-          <div className="score-right">
-            <p className="eyebrow">{myTeam === 1 ? "Copas · tú" : "Copas"}</p>
-            <p className="score-num">{state.scores.piedras[1]}</p>
-            <p className="score-games">Juegos {state.scores.juegos[1]}/3</p>
-          </div>
-        </div>
-
-        <div className="lance-strip">
-          {lancePills.map((lance) => (
-            <span key={lance} className={`lance-pill${state.lance === lance ? " is-active" : ""}`}>
-              {lanceLabel(lance)}
-            </span>
-          ))}
-        </div>
-
-        <div className="turn-banner">
-          <div>
-            <strong>
-              {lanceName}
-              {currentStake > 0 ? ` · Envido ${currentStake}` : ""}
-              {bet?.isOrdago ? " · Órdago" : ""}
-            </strong>
-            <p>
-              {myTurn
-                ? "Te toca hablar"
-                : turnName
-                  ? `Habla ${turnName}`
-                  : state.phase === "discard"
-                    ? "Descartes de la mano"
-                    : "Esperando la mesa"}
-              {facingBet && dejePoints > 0 ? ` · No quiero cede ${dejePoints}` : ""}
-            </p>
-          </div>
-          {timeoutSeconds !== null ? (
-            <span className="badge badge-timeout">Auto-paso en {timeoutSeconds}s</span>
-          ) : myTurn ? (
-            <span className="badge badge-turn">Tu turno</span>
-          ) : null}
-        </div>
-      </section>
-
-      <section className="hand-zone">
-        <div className="hand-row">
-          {state.myHand.map((card, index) => (
-            <SpanishCard
-              key={`${card.suit}-${card.rank}-${index}`}
-              card={card}
-              selectable={discarding}
-              selected={selected.includes(index)}
-              onClick={() => toggleCard(index)}
-            />
-          ))}
-        </div>
-
-        {pickerOpen && canEnvido ? (
-          <BetPicker
-            raising={raising}
-            currentStake={currentStake}
-            minAmount={minAmount}
-            maxAmount={maxAmount}
-            amount={pickerAmount}
-            onAmount={setPickerAmount}
-            onConfirm={confirmPicker}
-            onClose={() => setPickerOpen(false)}
-          />
+      <section className="camera-zone">
+        {tile(seats.left)}
+        {tile(seats.partner, true)}
+        {tile(seats.right)}
+        {audioBlocked ? (
+          <button className="btn btn-gold audio-unlock" type="button" onClick={unlockAudio}>
+            Activar audio
+          </button>
         ) : null}
-
-        <div className="action-bar">
-          {state.legalActions.includes("mus") ? (
-            <button className="btn btn-ghost" type="button" onClick={() => onMus(true)}>
-              Mus
-            </button>
-          ) : null}
-          {state.legalActions.includes("no_mus") ? (
-            <button className="btn btn-gold" type="button" onClick={() => onMus(false)}>
-              Cortar
-            </button>
-          ) : null}
-          {discarding ? (
-            <button
-              className="btn btn-gold"
-              type="button"
-              onClick={submitDiscard}
-              disabled={selected.length === 0}
-            >
-              Descartar{selected.length ? ` ${selected.length}` : ""}
-            </button>
-          ) : null}
-          {state.legalActions.includes("no_quiero") ? (
-            <button className="btn btn-ghost" type="button" onClick={() => onBet("no_quiero")}>
-              No quiero
-            </button>
-          ) : null}
-          {state.legalActions.includes("quiero") ? (
-            <button className="btn btn-gold" type="button" onClick={() => onBet("quiero")}>
-              Quiero
-            </button>
-          ) : null}
-          {state.legalActions.includes("paso") ? (
-            <button className="btn btn-ghost" type="button" onClick={() => onBet("paso")}>
-              Paso
-            </button>
-          ) : null}
-          {canEnvido && !raising ? (
-            <>
-              <button className="btn btn-gold" type="button" onClick={() => onBet("envido", defaultAmount)}>
-                Envido {defaultAmount}
-              </button>
-              <button className="btn btn-ghost" type="button" onClick={openPicker}>
-                Otro envite
-              </button>
-            </>
-          ) : null}
-          {canEnvido && raising ? (
-            <>
-              <button className="btn btn-gold" type="button" onClick={() => onBet("envido", defaultAmount)}>
-                +{defaultAmount}
-              </button>
-              <button className="btn btn-ghost" type="button" onClick={openPicker}>
-                Subir
-              </button>
-            </>
-          ) : null}
-          {state.legalActions.includes("ordago") ? (
-            <button className="btn btn-alert" type="button" onClick={() => onBet("ordago")}>
-              Órdago
-            </button>
-          ) : null}
-          {state.legalActions.length === 0 && !scoring ? (
-            <p className="wait-banner compact">Esperando a la mesa…</p>
-          ) : null}
-        </div>
       </section>
 
-      {scoring ? (
+      <section className="felt">
+        <ol className="lance-track">
+          {lancesOf(state).map((lance) => (
+            <li key={lance} aria-current={state.lance === lance ? "step" : undefined}>
+              <strong>{lanceLabel(lance)}</strong>
+              <span>{lanceResult(state, lance)}</span>
+            </li>
+          ))}
+        </ol>
+        <p className="stake" data-live={currentStake > 0}>
+          <span key={`${state.phase}-${currentStake}`}>{stakeText(state, myTeam)}</span>
+        </p>
+      </section>
+
+      <section className="hand" data-sending={sending} aria-label="Tus cartas">
+        {hand.map((card, index) => {
+          const key = cardKey(card);
+          return (
+            <div
+              key={`${state.roundNumber}-${key}`}
+              className="hand-slot"
+              style={{ "--i": index, "--tilt": index - (hand.length - 1) / 2 } as CSSProperties}
+            >
+              <SpanishCard
+                card={card}
+                selected={selected.includes(key)}
+                onClick={discarding ? () => toggleCard(key) : undefined}
+              />
+            </div>
+          );
+        })}
+      </section>
+
+      <section className="me-bar" data-active={active}>
+        <CameraTile
+          player={me ? { ...me, video: videoEnabled, audio: audioEnabled } : null}
+          stream={localStream}
+          self
+          turn={active}
+        />
+        <div className="me-text" aria-live="polite">
+          <strong>{hintText(state, facingBet, discarding, myTurn)}</strong>
+          <span>
+            {state.manoSeat === state.mySeat ? "Eres mano · " : ""}
+            {facingBet && bet ? `Si no quieres, se llevan ${bet.dejePoints}` : jugadaChip(state.myHand)}
+          </span>
+        </div>
+        <MediaButtons
+          videoEnabled={videoEnabled}
+          audioEnabled={audioEnabled}
+          onToggleVideo={onToggleVideo}
+          onToggleAudio={onToggleAudio}
+        />
+      </section>
+
+      <section className="action-bar dock-grid" data-sending={sending}>
+        {can("mus") ? (
+          <button className="btn btn-quiet" type="button" onClick={() => run(() => onMus(true))}>
+            Mus
+          </button>
+        ) : null}
+        {can("no_mus") ? (
+          <button className="btn btn-gold" type="button" onClick={() => run(() => onMus(false))}>
+            Cortar
+          </button>
+        ) : null}
+        {discarding ? (
+          <button className="btn btn-gold is-wide" type="button" onClick={submitDiscard} disabled={selected.length === 0}>
+            {selected.length === 0
+              ? "Toca las cartas que cambias"
+              : `Cambiar ${selected.length} ${selected.length === 1 ? "carta" : "cartas"}`}
+          </button>
+        ) : null}
+        {can("no_quiero") ? (
+          <button className="btn btn-quiet" type="button" onClick={() => run(() => onBet("no_quiero"))}>
+            No quiero
+          </button>
+        ) : null}
+        {facingBet ? (
+          <button className="btn btn-gold" type="button" onClick={() => run(() => onBet("quiero"))}>
+            Quiero
+          </button>
+        ) : null}
+        {can("paso") ? (
+          <button className="btn btn-quiet" type="button" onClick={() => run(() => onBet("paso"))}>
+            Paso
+          </button>
+        ) : null}
+        {canEnvido && !facingBet ? (
+          <button className="btn btn-gold" type="button" onClick={() => run(() => onBet("envido", minAmount))}>
+            Envidar {minAmount}
+          </button>
+        ) : null}
+        {canEnvido ? (
+          <button className="btn btn-quiet" type="button" onClick={openPicker}>
+            {facingBet ? "Subir…" : "Envidar más…"}
+          </button>
+        ) : null}
+        {can("ordago") ? <HoldButton label="Órdago" onConfirm={() => run(() => onBet("ordago"))} /> : null}
+      </section>
+
+      <BetPicker
+        open={pickerOpen && canEnvido}
+        currentStake={pickerStake}
+        minAmount={minAmount}
+        maxAmount={maxAmount}
+        amount={pickerAmount}
+        onAmount={setPickerAmount}
+        onConfirm={confirmPicker}
+        onClose={closePicker}
+      />
+      <HelpSheet open={helpOpen} onClose={closeHelp} onLeave={onLeave} />
+
+      {state.roundSummary ? (
         <Conteo
+          key={state.roundNumber}
           state={state}
+          summary={state.roundSummary}
+          error={error}
           onNext={() => onNext(state.roundNumber)}
           onNewMatch={onNewMatch}
-          nextLocked={nextLocked}
+          onHelp={() => setHelpOpen(true)}
         />
       ) : null}
     </main>
   );
 }
 
-function playerAt(state: ClientRoomState, seat: Seat): SeatPlayer | null {
-  return state.seats[seat] ?? null;
+function lancesOf(state: ClientRoomState): Lance[] {
+  return ["grande", "chica", "pares", state.lance === "punto" ? "punto" : "juego"];
 }
 
-function timeoutFor(player: SeatPlayer | null, timeoutSeconds: number | null): number | null {
-  if (timeoutSeconds === null || !player || player.connected) return null;
-  return timeoutSeconds;
+function lanceResult(state: ClientRoomState, lance: Lance): string {
+  if (state.lance === lance) return "Ahora";
+  const closed = state.betState?.acceptedBets[lance];
+  if (!closed) return "·";
+  if (closed.accepted) return `Envite ${closed.amount}`;
+  if (closed.rejected) return `Deje ${closed.dejePaid}`;
+  return "Sin envite";
+}
+
+function stakeText(state: ClientRoomState, myTeam: 0 | 1): string {
+  const bet = state.betState;
+  if (bet?.isOrdago) return "¡Órdago!";
+  if (bet && bet.currentStake > 0) {
+    return bet.proposingTeam === myTeam ? `Envidamos ${bet.currentStake}` : `Envidan ${bet.currentStake}`;
+  }
+  if (state.phase === "mus") return "¿Hay mus?";
+  if (state.phase === "discard") return "Descarte";
+  return lanceLabel(state.lance);
+}
+
+function hintText(state: ClientRoomState, facingBet: boolean, discarding: boolean, myTurn: boolean): string {
+  if (discarding) return "¿Qué cartas cambias?";
+  if (facingBet) return state.betState?.isOrdago ? "¿Quieres el órdago?" : "¿Quieres?";
+  if (myTurn) return "Te toca";
+  if (state.phase === "discard") return "Faltan descartes…";
+  const name = state.turnSeat === null ? undefined : state.seats[state.turnSeat]?.name;
+  return name ? `Habla ${name}…` : "Esperando a la mesa…";
 }
 
 function useTimeoutSeconds(turnTimeoutAt: number | null): number | null {

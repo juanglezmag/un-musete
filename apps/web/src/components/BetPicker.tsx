@@ -1,7 +1,8 @@
-import { clampAmount, legalPresets, OPENING_PRESETS, RAISE_PRESETS } from "../lib/format.js";
+import { BET_PRESETS, clampAmount, legalPresets } from "../lib/format.js";
+import { Sheet } from "./Sheet.js";
 
 type BetPickerProps = {
-  raising: boolean;
+  open: boolean;
   currentStake: number;
   minAmount: number;
   maxAmount: number;
@@ -12,7 +13,7 @@ type BetPickerProps = {
 };
 
 export function BetPicker({
-  raising,
+  open,
   currentStake,
   minAmount,
   maxAmount,
@@ -21,42 +22,16 @@ export function BetPicker({
   onConfirm,
   onClose,
 }: BetPickerProps) {
-  const presets = legalPresets(raising ? RAISE_PRESETS : OPENING_PRESETS, minAmount, maxAmount);
+  const raising = currentStake > 0;
+  const presets = legalPresets(BET_PRESETS, minAmount, maxAmount);
   const clamped = clampAmount(amount, minAmount, maxAmount);
-  const resultingStake = raising ? currentStake + clamped : clamped;
-  const confirmLabel = raising ? `Subir +${clamped} → ${resultingStake}` : `Envidar ${clamped}`;
+  const total = currentStake + clamped;
 
   return (
-    <div className="bet-picker" role="dialog" aria-label={raising ? "Elegir subida" : "Elegir envite"}>
-      <div className="bet-picker-head">
-        <p className="eyebrow">{raising ? "Subir envite" : "Elegir envite"}</p>
-        <button className="bet-picker-close" type="button" onClick={onClose} aria-label="Cerrar">
-          Cerrar
-        </button>
-      </div>
-
-      {presets.length > 0 ? (
-        <div className="bet-presets">
-          {presets.map((preset) => {
-            const selected = preset === clamped;
-            const label = raising ? `+${preset} → ${currentStake + preset}` : String(preset);
-            return (
-              <button
-                key={preset}
-                className={`bet-chip${selected ? " is-selected" : ""}`}
-                type="button"
-                onClick={() => onAmount(preset)}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-
+    <Sheet open={open} title={raising ? "¿Cuánto subes?" : "¿Cuánto envidas?"} onClose={onClose}>
       <div className="bet-stepper">
         <button
-          className="bet-step"
+          className="icon-btn"
           type="button"
           onClick={() => onAmount(clampAmount(clamped - 1, minAmount, maxAmount))}
           disabled={clamped <= minAmount}
@@ -64,9 +39,12 @@ export function BetPicker({
         >
           −
         </button>
-        <span className="bet-step-value mono">{clamped}</span>
+        <p className="bet-value" aria-live="polite">
+          <strong>{raising ? `+${clamped}` : clamped}</strong>
+          <span>{raising ? `de ${currentStake} a ${total}` : "piedras"}</span>
+        </p>
         <button
-          className="bet-step"
+          className="icon-btn"
           type="button"
           onClick={() => onAmount(clampAmount(clamped + 1, minAmount, maxAmount))}
           disabled={clamped >= maxAmount}
@@ -75,20 +53,22 @@ export function BetPicker({
           +
         </button>
       </div>
-
-      {raising ? (
-        <p className="bet-result">
-          Queda en <strong className="mono">{resultingStake}</strong>
-        </p>
-      ) : (
-        <p className="bet-result">
-          Envite de <strong className="mono">{clamped}</strong>
-        </p>
-      )}
-
-      <button className="btn btn-gold btn-small bet-confirm" type="button" onClick={onConfirm}>
-        {confirmLabel}
+      <div className="bet-presets">
+        {presets.map((preset) => (
+          <button
+            key={preset}
+            className="bet-chip"
+            type="button"
+            aria-pressed={preset === clamped}
+            onClick={() => onAmount(preset)}
+          >
+            {raising ? `+${preset}` : preset}
+          </button>
+        ))}
+      </div>
+      <button className="btn btn-gold bet-confirm" type="button" onClick={onConfirm}>
+        {raising ? `Subir a ${total}` : `Envidar ${clamped}`}
       </button>
-    </div>
+    </Sheet>
   );
 }
